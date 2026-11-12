@@ -3,8 +3,10 @@ package google
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -61,4 +63,44 @@ func TestGoogleClient_DeleteIdempotent(t *testing.T) {
 	if err := c.DeleteEvent(context.Background(), "missing"); err != nil {
 		t.Fatalf("delete of missing event should be a no-op, got: %v", err)
 	}
+}
+
+func TestRefresh_ClassifiesPermanentVsTransient(t *testing.T) {
+	cases := []struct {
+		status    int
+		body      string
+		permanent bool
+	}{
+		{400, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`, true},
+		{401, `{"error":"invalid_client"}`, true},
+		{500, `{"error":"internal_failure"}`, false},
+		{503, `upstream unavailable`, false},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		c := NewOAuthClient("id", "secret", "https://x/cb")
+		c.HTTP = srv.Client()
+		c.HTTP.Transport = rewriteTo(srv.URL)
+		_, err := c.Refresh(context.Background(), "rt")
+		srv.Close()
+		if err == nil {
+			t.Fatalf("status %d: want error", tc.status)
+		}
+		if got := errors.Is(err, ErrAuthRevoked); got != tc.permanent {
+			t.Errorf("status %d %s: permanent=%v, want %v (%v)", tc.status, tc.body, got, tc.permanent, err)
+		}
+	}
+}
+
+// rewriteTo sends every request to the test server regardless of host.
+type rewriteTo string
+
+func (u rewriteTo) RoundTrip(r *http.Request) (*http.Response, error) {
+	target, _ := url.Parse(string(u))
+	r2 := r.Clone(r.Context())
+	r2.URL.Scheme, r2.URL.Host, r2.Host = target.Scheme, target.Host, target.Host
+	return http.DefaultTransport.RoundTrip(r2)
 }

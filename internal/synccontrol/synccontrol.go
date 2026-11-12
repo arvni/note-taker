@@ -139,3 +139,30 @@ func LoadDestError(ctx context.Context, rdb *redis.Client, org int64) (*DestErro
 	}
 	return &d, nil
 }
+
+const destTransientKey = "calendar-sync:dest-transient:%d"
+
+// MarkDestTransient records a temporary failure to reach the org's destination
+// (Google 5xx, timeout, network error) and returns when the current streak of
+// such failures began, so the caller can alert only if it persists.
+func MarkDestTransient(ctx context.Context, rdb *redis.Client, org int64) (time.Time, error) {
+	key := fmt.Sprintf(destTransientKey, org)
+	now := time.Now().UTC()
+	if _, err := rdb.SetNX(ctx, key, now.Format(time.RFC3339Nano), 7*24*time.Hour).Result(); err != nil {
+		return now, err
+	}
+	v, err := rdb.Get(ctx, key).Result()
+	if err != nil {
+		return now, err
+	}
+	since, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return now, nil
+	}
+	return since, nil
+}
+
+// ClearDestTransient ends a streak of temporary failures (destination reachable again).
+func ClearDestTransient(ctx context.Context, rdb *redis.Client, org int64) error {
+	return rdb.Del(ctx, fmt.Sprintf(destTransientKey, org)).Err()
+}

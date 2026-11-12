@@ -84,3 +84,23 @@ func TestLastRunRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %+v %v", out, err)
 	}
 }
+
+func TestDestTransient_StreakStartIsKept(t *testing.T) {
+	ctx, rdb := context.Background(), testRedis(t)
+	t.Cleanup(func() { rdb.Del(ctx, "calendar-sync:dest-transient:999") })
+	rdb.Del(ctx, "calendar-sync:dest-transient:999")
+	first, err := MarkDestTransient(ctx, rdb, 999)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	again, _ := MarkDestTransient(ctx, rdb, 999)
+	if !again.Equal(first) {
+		t.Fatalf("streak start moved: %v -> %v", first, again)
+	}
+	_ = ClearDestTransient(ctx, rdb, 999)
+	fresh, _ := MarkDestTransient(ctx, rdb, 999)
+	if !fresh.After(first) {
+		t.Fatalf("after clear a new streak should start: %v vs %v", fresh, first)
+	}
+}

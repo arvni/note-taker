@@ -13,7 +13,10 @@ import (
 
 type capture struct{ msgs []email.Message }
 
-func (c *capture) Send(_ context.Context, m email.Message) error { c.msgs = append(c.msgs, m); return nil }
+func (c *capture) Send(_ context.Context, m email.Message) error {
+	c.msgs = append(c.msgs, m)
+	return nil
+}
 
 type fakeInviter struct{ err error }
 
