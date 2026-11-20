@@ -97,6 +97,7 @@ def test_upload_end_to_end(msession, make_pipeline, source):
         "speakers",
         "notes",
         "exports",
+        "publish",
         "deliver",
     ]
     assert meeting.status == "ready"
@@ -118,7 +119,17 @@ def test_rerun_does_not_call_the_provider_again(msession, make_pipeline, source)
     pipeline.process(meeting)
     cost = meeting.cost_usd
     assert pipeline.process(meeting) == dict.fromkeys(
-        ("ingest", "chunk", "transcribe", "stitch", "speakers", "notes", "exports", "deliver"),
+        (
+            "ingest",
+            "chunk",
+            "transcribe",
+            "stitch",
+            "speakers",
+            "notes",
+            "exports",
+            "publish",
+            "deliver",
+        ),
         "skipped",
     )
     assert len(fake.calls) == 2 and meeting.cost_usd == cost

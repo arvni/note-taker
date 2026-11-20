@@ -49,7 +49,9 @@ WORKDIR /app
 COPY config/ /app/config/
 COPY docker/entrypoint.sh /usr/local/bin/meetings-entrypoint
 RUN chmod +x /usr/local/bin/meetings-entrypoint \
- && mkdir -p /app/data /app/profiles && chown -R meetings:meetings /app/data /app/profiles
+ && mkdir -p /app/data /app/profiles && chown -R meetings:meetings /app/data /app/profiles \
+ && groupadd --gid 10010 recordings && usermod -aG recordings meetings \
+ && mkdir -p /app/recordings && chown 10001:recordings /app/recordings && chmod 2775 /app/recordings
 USER meetings
 EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

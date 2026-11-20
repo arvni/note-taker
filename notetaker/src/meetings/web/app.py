@@ -13,18 +13,22 @@ Two audiences:
 
 from __future__ import annotations
 
+import asyncio
+import hmac
 import re
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlsplit
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from common.timeutil import utcnow
 from meetings import __version__
 from meetings.config import MeetingsPolicy, Settings, get_policy, get_settings
 from meetings.delivery.mailer import Mailer, MailerUnavailable, build_mailer
@@ -37,6 +41,7 @@ from meetings.media import MediaStore
 from meetings.models import Capture, Delivery, Meeting, SpeakerTrack
 from meetings.notes.service import latest_notes
 from meetings.review import edit_notes, rename
+from meetings.schedule import ScheduleRequest, reconcile
 from meetings.sharing import ShareLinkInvalid, verify_token
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -77,8 +82,22 @@ def create_app(
     media = MediaStore(settings.media_dir)
     make_mailer = mailer_factory or (lambda: build_mailer(settings.smtp))
 
-    app = FastAPI(title="meetings", version=__version__, docs_url=None, redoc_url=None)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = None
+        if settings.bot_pool:
+            from meetings.bot.pool import BotPool
+
+            task = asyncio.create_task(BotPool(session_factory, settings, policy).run())
+        yield
+        if task is not None:
+            task.cancel()
+
+    app = FastAPI(
+        title="meetings", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
     app.state.session_factory = session_factory
+    app.include_router(internal_router(settings, policy))
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals.update(clock=clock, direction=direction)
 
@@ -319,6 +338,63 @@ def parse_notes_form(form) -> dict:
         "open_questions": ordered("question"),
         "action_items": ordered("action"),
     }
+
+
+MIN_INTERNAL_TOKEN = 32
+
+
+def internal_router(settings: Settings, policy: MeetingsPolicy):
+    """``/internal/*``: called by fathom's worker, never by a browser.
+
+    Bearer-token auth (``MEETINGS_INTERNAL_TOKEN``, shared with fathom). With no
+    token configured every route answers 404, as if it did not exist.
+    """
+    router = APIRouter(prefix="/internal")
+
+    def authorised(request: Request) -> None:
+        token = settings.internal_token
+        if len(token) < MIN_INTERNAL_TOKEN:
+            raise HTTPException(404)
+        sent = request.headers.get("authorization", "")
+        if not hmac.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401)
+
+    @router.put("/schedule", dependencies=[Depends(authorised)])
+    def put_schedule(body: ScheduleRequest, session: SessionDep) -> dict:
+        report = reconcile(session, body, policy, now=utcnow())
+        return {
+            "added": report.added,
+            "updated": report.updated,
+            "cancelled": report.cancelled,
+            "unchanged": report.unchanged,
+            "skipped": report.skipped,
+        }
+
+    @router.get("/schedule", dependencies=[Depends(authorised)])
+    def get_schedule(session: SessionDep) -> dict:
+        rows = session.scalars(
+            select(Meeting)
+            .where(Meeting.external_key.is_not(None))
+            .order_by(Meeting.scheduled_start.desc())
+            .limit(200)
+        )
+        return {
+            "meetings": [
+                {
+                    "key": m.external_key,
+                    "uid": m.uid,
+                    "title": m.title,
+                    "status": m.status,
+                    "detail": m.status_detail,
+                    "scheduled_start": m.scheduled_start.isoformat() + "Z"
+                    if m.scheduled_start
+                    else None,
+                }
+                for m in rows
+            ]
+        }
+
+    return router
 
 
 def app_from_env() -> FastAPI:

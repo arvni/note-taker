@@ -17,6 +17,16 @@
 >    Recordings page; the Jinja pages go.
 > 6. `notetaker` and `notetaker-bot` services join `docker-compose.prod.yml`,
 >    internal only; Postgres replaces SQLite.
+>
+> **Done 2026-11-20 — steps 1, 2 and 6 (scheduling, Recordings, deployment):**
+> worker → `internal/notetaker` sends upcoming Meet meetings every minute
+> (`PUT /internal/schedule`, bearer token; co-attendees merged by link + start);
+> the notetaker reconciles (add/update/cancel), its bot pool joins due meetings
+> (3 slots: own PulseAudio sink and profile copy each), the pipeline's `publish`
+> stage writes `<date>_<slug>_nt<uid>/` into the shared `recordings` volume.
+> One `notetaker` service (bot image) in `docker-compose.prod.yml`. The
+> notetaker still uses SQLite in its own volume; Postgres comes with the review
+> UI. Next: email via fathom's sender (3), keys in Settings (4), review UI (5).
 
 # Meeting Notetaker: Implementation Plan (Stage 1)
 

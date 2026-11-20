@@ -23,6 +23,7 @@ import (
 	"github.com/arvinizadi/fathom/internal/directory"
 	"github.com/arvinizadi/fathom/internal/fathom"
 	"github.com/arvinizadi/fathom/internal/google"
+	"github.com/arvinizadi/fathom/internal/notetaker"
 	"github.com/arvinizadi/fathom/internal/oauth"
 	"github.com/arvinizadi/fathom/internal/onboarding"
 	"github.com/arvinizadi/fathom/internal/redisx"
@@ -245,6 +246,26 @@ func main() {
 			return pollFathomRecordings(ctx, appSettings, cfg, calRepo)
 		})
 		log.Printf("worker: Fathom polling backup enabled (interval=%s)", cfg.FathomPollInterval)
+	}
+
+	// In-house notetaker: send it the upcoming synced meetings it can join, each
+	// cycle (the full list for the horizon, so removed meetings are cancelled
+	// there too). It joins only with the attendees' consent and publishes into
+	// the Recordings folder. Disabled unless NOTETAKER_URL is set.
+	if cfg.NotetakerURL != "" {
+		disp := &notetaker.Dispatcher{
+			Source: calRepo, Client: notetaker.NewClient(cfg.NotetakerURL, cfg.NotetakerToken),
+			Org: db.OrgID(cfg.AdminOrgID), Providers: cfg.NotetakerProviders, Horizon: cfg.NotetakerHorizon,
+		}
+		go directory.RunPeriodic(ctx, cfg.NotetakerInterval, func(ctx context.Context) error {
+			res, err := disp.RunOnce(ctx)
+			if err == nil && res.Added+res.Updated+res.Cancelled > 0 {
+				log.Printf("notetaker: schedule added=%d updated=%d cancelled=%d skipped=%d",
+					res.Added, res.Updated, res.Cancelled, len(res.Skipped))
+			}
+			return err
+		})
+		log.Printf("worker: in-house notetaker scheduling enabled (providers=%v, every %s)", cfg.NotetakerProviders, cfg.NotetakerInterval)
 	}
 
 	// Calendar sync loop. The cadence is configurable in the app (Settings →

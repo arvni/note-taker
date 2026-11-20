@@ -32,6 +32,39 @@ def _header(bundle: ExportBundle) -> list[str]:
     ]
 
 
+def summary_txt(bundle: ExportBundle) -> str:
+    """The notes as plain text (fathom attaches this to the attendee email)."""
+    from meetings.exports.docx_export import labels
+
+    notes, t = bundle.notes or {}, labels(bundle.notes_language)
+    starts = {s.id: s.start_ms for s in bundle.segments}
+
+    def cite(ids: list[int]) -> str:
+        times = sorted(clock(starts[i]) for i in ids if i in starts)
+        return f" [{', '.join(times[:3])}]" if times else ""
+
+    out = [*_header(bundle), "", f"== {t['overview']} ==", notes.get("overview", ""), ""]
+    if notes.get("decisions"):
+        out += [f"== {t['decisions']} =="]
+        out += [f"- {d['text']}{cite(d['segment_ids'])}" for d in notes["decisions"]] + [""]
+    if notes.get("action_items"):
+        out += [f"== {t['actions']} =="]
+        for a in notes["action_items"]:
+            due = f" · {t['due']}: {a['due']}" if a.get("due") else ""
+            owner = a.get("owner") or t["unassigned"]
+            out.append(f"- {a['task']} — {t['owner']}: {owner}{due}{cite(a['segment_ids'])}")
+        out.append("")
+    if notes.get("open_questions"):
+        out += [f"== {t['questions']} =="]
+        out += [f"- {q['text']}{cite(q['segment_ids'])}" for q in notes["open_questions"]] + [""]
+    if notes.get("chapters"):
+        out += [f"== {t['chapters']} =="]
+        for c in notes["chapters"]:
+            out += [f"{clock(starts.get(c['start_segment_id'], 0))} {c['title']}", c["summary"], ""]
+    out.append(bundle.consent_line)
+    return "\n".join(out) + "\n"
+
+
 def transcript_txt(bundle: ExportBundle) -> str:
     lines = [*_header(bundle), "", *(_line(s) for s in bundle.segments), "", bundle.consent_line]
     return "\n".join(lines) + "\n"

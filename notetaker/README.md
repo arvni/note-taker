@@ -8,6 +8,18 @@ correct Persian/Arabic right-to-left text.
 
 Spec and plan: [`../docs/notetaker/`](../docs/notetaker/).
 
+## How it fits into fathom
+
+1. fathom's worker sends the upcoming synced meetings (Meet links) every minute
+   to `PUT /internal/schedule` (bearer `MEETINGS_INTERNAL_TOKEN`).
+2. The bot pool (`MEETINGS_BOT_POOL=true`) joins each a couple of minutes early,
+   up to `bot.pool_size` at once. Nothing is recorded without consent.
+3. After processing, the meeting is published to `MEETINGS_RECORDINGS_DIR`
+   (fathom's Recordings folder) and shows up on the Recordings page.
+
+Deployment: the `notetaker` service in `../docker-compose.prod.yml`, secrets in
+`notetaker/.env.prod` (see `.env.prod.example`).
+
 ```bash
 cd notetaker
 python3 -m venv .venv && .venv/bin/pip install -e ".[meetings,postgres,dev]"

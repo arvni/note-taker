@@ -77,6 +77,14 @@ class Settings(BaseSettings):
     # Header the reverse proxy sets to the signed-in user's email (review/send audit).
     reviewer_header: str = "X-Forwarded-Email"
     base_url: str = "http://127.0.0.1:8001"
+    # fathom ↔ notetaker. fathom's worker sends the schedule with this bearer
+    # token; empty disables the internal API. At least 32 characters.
+    internal_token: str = ""
+    # fathom's Recordings folder (shared volume). Finished meetings are published
+    # there in the same layout as Fireflies downloads. Unset: not published.
+    recordings_dir: Path | None = None
+    # Run the bot pool in this process (only in the bot image).
+    bot_pool: bool = False
 
     scribe: ScribeSettings = Field(default_factory=ScribeSettings)
     azure_speech: AzureSpeechSettings = Field(default_factory=AzureSpeechSettings)
@@ -205,6 +213,10 @@ class BudgetPolicy(BaseModel):
 
 class BotPolicy(BaseModel):
     pool_size: int = 3
+    # Join this long before the scheduled start (the host may open early).
+    join_lead_minutes: float = 2
+    # With no end time from the calendar, stop trying to join after this.
+    assumed_length_minutes: float = 60
 
 
 class MeetingsPolicy(BaseModel):

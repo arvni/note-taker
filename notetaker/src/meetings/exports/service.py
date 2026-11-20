@@ -29,6 +29,7 @@ Renderer = Callable[[ExportBundle], str | bytes]
 
 # name → (kind, renderer, needs_notes)
 FORMATS: dict[str, tuple[str, Renderer, bool]] = {
+    "summary.txt": ("summary", plain.summary_txt, True),
     "summary.docx": ("summary", docx_export.summary_docx, True),
     "summary.pdf": ("summary", pdf.summary_pdf, True),
     "action_items.csv": ("action_items", plain.action_items_csv, True),

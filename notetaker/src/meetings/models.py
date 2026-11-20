@@ -80,7 +80,12 @@ class Meeting(TimestampMixin, Base):
     url: Mapped[str | None] = mapped_column(Text)
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     organiser_email: Mapped[str | None] = mapped_column(String(320))
+    # Set when fathom scheduled this meeting from the synced calendar: the key it
+    # uses for the occurrence, so re-sending the schedule is idempotent.
+    external_key: Mapped[str | None] = mapped_column(String(80), unique=True)
+    attendee_emails: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     scheduled_start: Mapped[datetime | None] = mapped_column(DateTime)
+    scheduled_end: Mapped[datetime | None] = mapped_column(DateTime)
     actual_start: Mapped[datetime | None] = mapped_column(DateTime)
     actual_end: Mapped[datetime | None] = mapped_column(DateTime)
     duration_ms: Mapped[int | None] = mapped_column(Integer)

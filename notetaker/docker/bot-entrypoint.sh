@@ -1,16 +1,21 @@
 #!/bin/sh
-# One meeting per container run: virtual screen + audio, then the CLI.
+# Virtual screen + audio for the bots, then the CLI.
 #
-#   PulseAudio (user daemon) with a null sink named $MEETINGS_PULSE_SINK; the
-#   browser is started with PULSE_SINK pointing at it, ffmpeg records
-#   <sink>.monitor. Xvfb gives Chromium a real display (headed, not headless).
+#   PulseAudio (user daemon) with null sinks: $MEETINGS_PULSE_SINK for a single
+#   `meetings join`, plus <sink>_1 … <sink>_N for the bot pool's slots
+#   (N = MEETINGS_BOT_SLOTS, keep it >= policy bot.pool_size). Each browser is
+#   started with PULSE_SINK set to its own sink and ffmpeg records
+#   <sink>.monitor, so calls never mix. Xvfb gives Chromium a real display
+#   (headed, not headless); several browsers can share it.
 set -eu
 SINK="${MEETINGS_PULSE_SINK:-notetaker_sink}"
 
 pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit --log-target=stderr >/dev/null 2>&1
 for _ in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 0.3; done
-pactl load-module module-null-sink sink_name="$SINK" \
-    sink_properties=device.description=Notetaker rate=48000 channels=2 >/dev/null
+for name in "$SINK" $(seq -f "${SINK}_%g" 1 "${MEETINGS_BOT_SLOTS:-3}"); do
+    pactl load-module module-null-sink sink_name="$name" \
+        sink_properties=device.description="$name" rate=48000 channels=2 >/dev/null
+done
 pactl set-default-sink "$SINK"
 # An idle sink is suspended by default and its monitor then yields no samples:
 # quiet stretches would vanish from the recording and the audio clock would

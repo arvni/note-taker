@@ -46,6 +46,7 @@ STAGES: tuple[str, ...] = (
     "speakers",
     "notes",
     "exports",
+    "publish",
     "deliver",
 )
 
@@ -337,6 +338,14 @@ class Pipeline:
 
     def _stage_exports(self, meeting: Meeting) -> None:
         render_exports(self.session, meeting, self.policy, self.media)
+
+    def _stage_publish(self, meeting: Meeting) -> None:
+        """Into fathom's Recordings folder, when one is configured."""
+        if self.settings.recordings_dir is None:
+            return
+        from meetings.publish import publish_recording
+
+        publish_recording(self.session, meeting, self.settings.recordings_dir)
 
     def _stage_deliver(self, meeting: Meeting) -> None:
         """Per ``delivery.mode``; by default only the "ready for review" notice."""

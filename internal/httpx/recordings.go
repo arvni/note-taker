@@ -233,7 +233,8 @@ func (h *RecordingsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	meetings := []recMeeting{}
 	for _, e := range entries {
-		if !e.IsDir() {
+		// Dot-folders are being written (the notetaker stages there, then renames).
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		dir := e.Name()

@@ -179,6 +179,41 @@ def join(
         typer.echo(f"{result.outcome}: {result.reason or 'ok'}")
 
 
+@app.command()
+def attend(uid: Annotated[str, typer.Argument(help="Meeting uid (scheduled by fathom).")]) -> None:
+    """Join a scheduled meeting and process it. Started by the bot pool, one per call."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from meetings.bot.service import attend as attend_meeting
+    from meetings.config import get_policy, get_settings
+    from meetings.db import session_scope
+    from meetings.models import Meeting
+
+    settings, policy = get_settings(), get_policy()
+    with session_scope() as session:
+        meeting = session.scalar(select(Meeting).where(Meeting.uid == uid))
+        if meeting is None or meeting.status not in ("scheduled", "joining"):
+            typer.echo(f"meeting {uid} is not waiting for a bot", err=True)
+            raise typer.Exit(2)
+        meeting.status = "joining"
+        session.commit()
+        try:
+            result = asyncio.run(
+                attend_meeting(
+                    session, meeting, settings=settings, policy=policy,
+                    process=lambda m: _pipeline(session).process(m),
+                )
+            )  # fmt: skip
+        except Exception as exc:
+            session.rollback()
+            meeting.status, meeting.status_detail = "failed", f"bot error: {exc}"[:500]
+            session.commit()
+            raise
+        typer.echo(f"{uid}: {result.outcome} {result.reason or ''}".rstrip())
+
+
 @app.command("bot-login")
 def bot_login(
     platform: Annotated[str, typer.Option(help="google_meet or teams.")] = "google_meet",
@@ -217,3 +252,7 @@ def serve(
 
     init_db()
     uvicorn.run("meetings.web.app:app_from_env", factory=True, host=host, port=port)
+
+
+if __name__ == "__main__":  # `python -m meetings.cli` (the bot pool uses this)
+    app()
