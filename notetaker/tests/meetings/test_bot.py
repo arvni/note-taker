@@ -1,0 +1,456 @@
+"""Bot: timeline, Meet adapter and runner against a fake Meet page (M7).
+
+The fake page (fake_pages/meet.html) mimics the DOM states the adapter relies
+on. These tests prove the bot's logic, not that the selectors match today's
+Meet; that is the manual acceptance step.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from meetings.bot.adapters import adapter_for
+from meetings.bot.adapters.meet import MeetAdapter
+from meetings.bot.runner import notice_text, run_bot
+from meetings.bot.timeline import TimelineRecorder
+from meetings.config import MeetingsPolicy
+
+FAKE = (Path(__file__).parent / "fake_pages" / "meet.html").as_uri()
+
+
+# ------------------------------------------------------------------ timeline
+def test_timeline_spans_bridge_flicker_and_roster():
+    tl = TimelineRecorder(bridge_ms=500)
+    tl.sample_roster(0, {"Sara"})
+    for t, who in [
+        (0, {"Sara"}),
+        (250, {"Sara"}),
+        (500, set()),
+        (750, {"Sara"}),
+        (1000, {"Ali", "Sara"}),
+        (2000, {"Ali"}),
+        (3000, set()),
+        (5000, {"Sara"}),
+    ]:
+        tl.sample_speakers(t, who)
+    tl.sample_roster(1000, {"Sara", "Ali"})
+    tl.sample_roster(4000, {"Sara"})
+    tl.finish(6000)
+    spans = sorted((s.name, s.start_ms, s.end_ms) for s in tl.spans)
+    assert spans == [("Ali", 1000, 3000), ("Sara", 0, 2000), ("Sara", 5000, 6000)]
+    assert (tl.presence["Ali"].joined_ms, tl.presence["Ali"].left_ms) == (1000, 4000)
+    assert tl.presence["Sara"].left_ms == 6000
+
+
+def test_adapter_routing():
+    assert isinstance(adapter_for("https://meet.google.com/abc-defg-hij"), MeetAdapter)
+    for url in [
+        "https://meet.google.com.evil.example/abc-defg-hij",
+        "http://meet.google.com/abc-defg-hij",
+        "https://meet.google.com/landing",
+    ]:
+        with pytest.raises(ValueError):
+            adapter_for(url)
+
+
+def test_notices_are_multilingual():
+    policy = MeetingsPolicy(consent_message={"fa": "ب", "en": "a", "ar": "ج"})
+    assert notice_text(policy, "consent_request") == "a\nب\nج"
+    assert "stop recording" in notice_text(policy, "recording")
+
+
+# ------------------------------------------------------------- with browser
+class FakeCapture:
+    def __init__(self, clock):
+        self.clock, self.path, self.started, self.stopped = clock, None, 0, 0
+
+    def start(self, path):
+        self.path, self.started = path, self.started + 1
+        path.write_bytes(b"fLaC" + b"\0" * 64)
+        return self.clock()
+
+    def stop(self):
+        self.stopped += 1
+
+
+class Script:
+    """A fake clock; at given fake seconds it runs JS on the page."""
+
+    def __init__(self, page, steps):
+        self.page, self.now = page, 0.0
+        self.steps = sorted(steps, key=lambda s: s[0])
+
+    def clock(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.now += seconds
+        while self.steps and self.steps[0][0] <= self.now:
+            await self.page.evaluate(self.steps.pop(0)[1])
+        await asyncio.sleep(0)
+
+
+def browser_run(coro_fn):
+    from playwright.async_api import async_playwright
+
+    async def main():
+        async with async_playwright() as p:
+            try:
+                browser = await p.chromium.launch()
+            except Exception as exc:  # pragma: no cover
+                pytest.skip(f"no Chromium for Playwright: {exc}")
+            page = await browser.new_page()
+            try:
+                return await coro_fn(page)
+            finally:
+                await browser.close()
+
+    return asyncio.run(main())
+
+
+def fast_policy() -> MeetingsPolicy:
+    """Real rules, short clocks: lobby 30 s, consent 20 s, alone 10 s."""
+    policy = MeetingsPolicy(consent_message={"en": "Reply allow to start."})
+    policy.limits.lobby_timeout_minutes = 0.5
+    policy.limits.alone_timeout_minutes = 10 / 60
+    policy.consent.consent_wait_minutes = 20 / 60
+    return policy
+
+
+def run_scenario(tmp_path, mode, steps, policy=None):
+    policy = policy or fast_policy()
+
+    async def scenario(page):
+        script = Script(page, steps)
+        capture = FakeCapture(script.clock)
+        result = await run_bot(
+            page,
+            MeetAdapter(),
+            capture,
+            policy,
+            url=f"{FAKE}?mode={mode}",
+            out_dir=tmp_path / "bot",
+            clock=script.clock,
+            sleep=script.sleep,
+        )
+        state = await page.evaluate(
+            "({sent: window.sentByBot, mic: !!window.micOff, cam: !!window.camOff})"
+        )
+        return result, capture, state
+
+    return browser_run(scenario)
+
+
+def test_admitted_by_host_records_timeline_until_meeting_ends(tmp_path):
+    result, capture, page = run_scenario(
+        tmp_path,
+        "lobby",
+        [
+            (2, "fake.admit(); fake.join('Sara'); fake.join('Ali')"),
+            (3, "fake.speaking(['Sara'])"),
+            (6, "fake.speaking(['Ali'])"),
+            (8, "fake.speaking([]); fake.join('Mo')"),
+            (10, "fake.end()"),
+        ],
+    )
+    assert result.outcome == "captured" and result.reason == "meeting ended"
+    assert (result.consent_method, result.consent_by) == ("admitted", "the host")
+    assert page["mic"] and page["cam"]  # joined with mic and camera off
+    assert capture.started == 1 and capture.stopped == 1
+    assert result.audio_path is not None and result.audio_path.exists()
+    spans = {(s["name"], s["start_ms"], s["end_ms"]) for s in result.spans}
+    # admitted at 2.0 s → audio t0; Sara highlighted 3.0–6.0 s, Ali 6.0–8.0 s
+    assert spans == {("Sara", 1000, 4000), ("Ali", 4000, 6000)}
+    assert {p["name"] for p in result.roster} == {"Sara", "Ali", "Mo"}
+    # recording notice at start, again when Mo joined
+    assert len(page["sent"]) == 2 and "recording" in page["sent"][0]
+    sidecar = json.loads((tmp_path / "bot" / "capture.json").read_text())
+    assert sidecar["outcome"] == "captured" and sidecar["platform"] == "google_meet"
+
+
+def test_denied_records_nothing(tmp_path):
+    result, capture, page = run_scenario(tmp_path, "lobby", [(5, "fake.deny()")])
+    assert result.outcome == "not_admitted" and capture.started == 0
+    assert result.audio_path is None and page["sent"] == []
+
+
+def test_lobby_timeout(tmp_path):
+    result, capture, _ = run_scenario(tmp_path, "lobby", [])
+    assert result.outcome == "not_admitted" and result.reason == "not admitted in time"
+    assert capture.started == 0
+
+
+def test_auto_admitted_waits_for_allow(tmp_path):
+    result, capture, page = run_scenario(
+        tmp_path,
+        "auto",
+        [
+            (0.5, "fake.join('Sara'); fake.say('Sara', 'allow')"),
+            (3, "fake.say('Ali', 'allow')"),
+            (6, "fake.say('Ali', 'stop recording')"),
+        ],
+    )
+    assert page["sent"][0] == "Reply allow to start."
+    assert result.consent_method == "chat_allow"
+    assert result.outcome == "stopped_by_attendee" and result.stopped_by == "Ali"
+    assert result.audio_path is None  # on_stop: discard
+    assert not (tmp_path / "bot" / "capture.flac").exists()
+    assert "Recording stopped" in page["sent"][-1]
+
+
+def test_chat_history_from_before_joining_is_ignored(tmp_path):
+    async def scenario(page):
+        script = Script(page, [(1, "fake.join('Sara')")])
+        await page.goto(f"{FAKE}?mode=auto")
+        await page.evaluate("fake.say('Sara', 'allow')")  # already in the chat
+        page.goto = _no_reload(page.goto)
+        return await run_bot(
+            page,
+            MeetAdapter(),
+            FakeCapture(script.clock),
+            fast_policy(),
+            url=f"{FAKE}?mode=auto",
+            out_dir=tmp_path / "bot",
+            clock=script.clock,
+            sleep=script.sleep,
+        )
+
+    result = browser_run(scenario)
+    assert result.outcome == "consent_declined" and result.reason == "nobody allowed in time"
+
+
+def _no_reload(goto):
+    async def keep(url, **kwargs):
+        return None  # keep the page (and its chat history) as it is
+
+    return keep
+
+
+def test_auto_admitted_nobody_allows(tmp_path):
+    result, capture, _ = run_scenario(tmp_path, "auto", [(1, "fake.join('Sara')")])
+    assert result.outcome == "consent_declined" and capture.started == 0
+
+
+def test_removed_while_recording(tmp_path):
+    result, _, _ = run_scenario(
+        tmp_path, "lobby", [(1, "fake.admit(); fake.join('Sara')"), (4, "fake.remove()")]
+    )
+    assert result.outcome == "stopped_by_attendee" and result.audio_path is None
+
+
+def test_alone_leaves_and_keeps(tmp_path):
+    result, _, _ = run_scenario(
+        tmp_path,
+        "lobby",
+        [
+            (1, "fake.admit(); fake.join('Sara')"),
+            (5, "fake.leaveCall('Sara')"),
+        ],
+    )
+    assert result.outcome == "captured" and result.reason == "alone in the meeting"
+    assert result.audio_path is not None
+
+
+def test_signed_out_profile_fails_loudly(tmp_path):
+    result, capture, _ = run_scenario(tmp_path, "signed_out", [])
+    assert result.outcome == "failed" and "signed out" in result.reason
+    assert capture.started == 0
+
+
+def test_page_breaking_mid_recording_keeps_what_was_consented(tmp_path):
+    result, capture, _ = run_scenario(
+        tmp_path,
+        "lobby",
+        [
+            (1, "fake.admit(); fake.join('Sara')"),
+            (3, "document.body.innerHTML = ''; window.fake = null"),
+        ],
+    )
+    # tiles/chat vanish: roster empty → alone → leave after 2 min, keeping audio
+    assert result.outcome == "captured" and result.audio_path is not None
+
+
+# ------------------------------------------------- store + pipeline (service)
+from contextlib import asynccontextmanager  # noqa: E402
+
+from sqlalchemy import select  # noqa: E402
+
+from meetings.audio import ffmpeg as _ffmpeg  # noqa: E402
+from meetings.bot.runner import BotResult  # noqa: E402
+from meetings.bot.service import attend, create_meeting, store_result  # noqa: E402
+from meetings.media import MediaStore  # noqa: E402
+from meetings.models import Capture, Delivery, Participant, Segment  # noqa: E402
+from meetings.models import SpeakerTimelineEntry as TimelineRow  # noqa: E402
+from meetings.pipeline import Pipeline  # noqa: E402
+from tests.meetings.conftest import FakeMailer  # noqa: E402
+from tests.meetings.test_pipeline import FakeTranscriber  # noqa: E402
+
+
+def test_create_meeting_routes_and_flags_sensitive(msession, mpolicy):
+    m = create_meeting(
+        msession, "https://meet.google.com/abc-defg-hij", mpolicy, title="Patient case review"
+    )
+    assert (m.platform, m.status, m.sensitive) == ("google_meet", "joining", True)
+
+
+def test_nothing_is_kept_without_consent(msession, mpolicy, msettings):
+    media = MediaStore(msettings.media_dir)
+    m = create_meeting(msession, "https://meet.google.com/abc-defg-hij", mpolicy)
+    bot_dir = media.meeting_dir(m.uid) / "bot"
+    bot_dir.mkdir()
+    (bot_dir / "capture.json").write_text("{}")
+    result = BotResult(
+        url=m.url,
+        platform="google_meet",
+        outcome="consent_declined",
+        reason="nobody allowed in time",
+        roster=[{"name": "Sara", "joined_ms": 0, "left_ms": 9}],
+    )
+    assert store_result(msession, m, result, media=media, policy=mpolicy) is False
+    assert m.status == "consent_declined" and m.status_detail == "nobody allowed in time"
+    assert m.consent_method is None
+    assert msession.scalar(select(Participant)) is None and msession.scalar(select(Capture)) is None
+    assert not bot_dir.exists()
+
+
+def test_outcome_notice_to_organiser(msession, mpolicy, msettings, tmp_path):
+    m = create_meeting(
+        msession,
+        "https://meet.google.com/abc-defg-hij",
+        mpolicy,
+        title="Ops",
+        organiser_email="sara@lab.test",
+    )
+    mailer = FakeMailer()
+
+    @asynccontextmanager
+    async def launch():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(f"{FAKE}?mode=lobby")
+            await page.evaluate("fake.deny()")
+            page.goto = _no_reload(page.goto)
+            yield page
+            await browser.close()
+
+    m.url = "https://meet.google.com/abc-defg-hij"
+    result = asyncio.run(
+        attend(
+            msession,
+            m,
+            settings=msettings,
+            policy=mpolicy,
+            launch=launch,
+            capture=FakeCapture(lambda: 0.0),
+            mailer_factory=lambda: mailer,
+        )
+    )
+    assert result.outcome == "not_admitted" and m.status == "not_admitted"
+    assert [x["Subject"] for x in mailer.sent] == ["Notetaker: no notes for Ops"]
+    assert msession.scalar(select(Delivery)).kind == "outcome"
+
+
+@pytest.mark.skipif(not _ffmpeg.available(), reason="ffmpeg not installed")
+def test_meeting_to_named_transcript(msession, mpolicy, msettings, notes_backend, tmp_path):
+    """Fake Meet → bot → stored timeline → pipeline → the speaker is named Sara."""
+    import subprocess
+
+    audio = tmp_path / "tone.flac"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=300:d=16",
+            "-c:a",
+            "flac",
+            str(audio),
+        ],
+        check=True,
+    )
+
+    class ToneCapture(FakeCapture):
+        def start(self, path):
+            path.write_bytes(audio.read_bytes())
+            self.path = path
+            return self.clock()
+
+    m = create_meeting(msession, "https://meet.google.com/abc-defg-hij", mpolicy, title="Ops")
+
+    @asynccontextmanager
+    async def launch():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(f"{FAKE}?mode=lobby")
+            script = Script(
+                page,
+                [
+                    (1, "fake.admit(); fake.join('Sara'); fake.join('Ali')"),
+                    (11.4, "fake.speaking(['Sara'])"),  # words are at 10.0–10.9 s of audio
+                    (12.6, "fake.speaking([])"),
+                    (16, "fake.end()"),
+                ],
+            )
+            page.goto = _no_reload(page.goto)
+            launch.script = script
+            yield page
+            await browser.close()
+
+    import meetings.bot.service as service
+
+    real_run = service.run_bot
+
+    async def run_with_fake_clock(page, adapter, capture, policy, **kw):
+        s = launch.script
+        capture.clock = s.clock
+        return await real_run(page, adapter, capture, policy, clock=s.clock, sleep=s.sleep, **kw)
+
+    service.run_bot = run_with_fake_clock
+    try:
+        pipeline = Pipeline(
+            msession,
+            msettings,
+            mpolicy,
+            transcriber_factory=lambda _n: FakeTranscriber(),
+            notes_backend=notes_backend,
+            mailer_factory=lambda: FakeMailer(),
+        )
+        result = asyncio.run(
+            attend(
+                msession,
+                m,
+                settings=msettings,
+                policy=mpolicy,
+                launch=launch,
+                capture=ToneCapture(lambda: 0.0),
+                process=pipeline.process,
+            )
+        )
+    finally:
+        service.run_bot = real_run
+
+    assert result.outcome == "captured"
+    assert m.consent_method == "admitted" and m.status == "ready"
+    rows = list(msession.scalars(select(TimelineRow)))
+    assert [(r.start_ms, r.end_ms) for r in rows] == [(10_500, 11_750)]
+    seg = msession.scalar(select(Segment).where(Segment.is_gap.is_(False)))
+    assert seg.speaker.display_name == "Sara" and seg.speaker.method == "platform"
+    names = {p.display_name: p.is_bot for p in msession.scalars(select(Participant))}
+    assert names == {"Lab Notetaker (recording)": True, "Sara": False, "Ali": False}
+    sidecar = msession.scalar(select(Capture)).sidecar
+    assert sidecar["outcome"] == "captured" and sidecar["consent_method"] == "admitted"

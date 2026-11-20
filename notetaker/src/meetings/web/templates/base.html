@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Meetings{% endblock %}</title>
+<style>
+  :root { --bg:#fafaf8; --fg:#1b1b1b; --muted:#6b6b6b; --line:#e3e3df; --card:#fff; --accent:#1f5fad; --warn:#a15c00; --hl:#fff4c2; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161616; --fg:#ececec; --muted:#9a9a9a; --line:#2e2e2e; --card:#1f1f1f; --accent:#7fb0ff; --warn:#f0b35a; --hl:#3a3418; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui, "Vazirmatn", "Noto Naskh Arabic", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 60px; }
+  a { color: var(--accent); }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin: 14px 0; }
+  table { width:100%; border-collapse: collapse; } td, th { text-align:start; padding:6px 8px; border-bottom:1px solid var(--line); font-size:14px; }
+  input[type=text], input[type=email], textarea, select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font: inherit; }
+  button { padding:7px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  .msg { padding:10px 14px; border-radius:6px; background:var(--hl); margin: 12px 0; }
+  .grid { display:grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body><main>{% block body %}{% endblock %}</main></body>
+</html>

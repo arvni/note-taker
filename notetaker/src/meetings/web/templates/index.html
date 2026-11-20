@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Meetings</h1>
+<p class="muted">Recorded with consent; review before notes go out.</p>
+<div class="card">
+<table>
+  <tr><th>Title</th><th>When</th><th>Length</th><th>Status</th><th>Cost</th></tr>
+  {% for m in meetings %}
+  <tr>
+    <td dir="{{ direction(m.title) }}"><a href="/meetings/{{ m.uid }}">{{ m.title }}</a></td>
+    <td class="muted">{{ (m.actual_start or m.created_at).strftime('%Y-%m-%d %H:%M') }}</td>
+    <td class="muted">{{ clock(m.duration_ms or 0) }}</td>
+    <td>{{ m.status }}</td>
+    <td class="muted">${{ '%.2f' % (m.cost_usd or 0) }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No meetings yet.</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

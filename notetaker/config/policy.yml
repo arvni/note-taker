@@ -1,0 +1,82 @@
+# Meeting notetaker policy (notetaker/config/policy.yml). Moved from AGent;
+meetings:
+  platforms: [google_meet, teams]    # add zoom in Stage 2 if needed
+  accounts:                          # signed-in bot identities (credentials in .env)
+    google_meet: notetaker@example-lab.com
+    teams: notetaker@example-lab.com
+  calendars: [google, microsoft]     # read-only pollers
+  auto_join: invited_only            # invited_only | all_internal_meetings | manual
+  bot_display_name: "Lab Notetaker (recording)"
+  # Attendees decide (spec §3.4.1): admitted by the host, or an explicit "allow"
+  # in chat when the platform let the bot in automatically. Otherwise nothing is recorded.
+  consent:
+    require_admission: true
+    require_chat_allow_if_auto_admitted: true
+    consent_wait_minutes: 5
+    # Quoted on purpose: unquoted YAML reads `no`/`yes` as booleans.
+    allow_words: ["allow", "yes record", "اجازه", "موافقم", "موافق", "سماح"]
+    stop_words: ["stop recording", "no", "توقف", "ضبط نکن", "أوقف"]
+    on_stop: discard                 # discard | keep_until_stop  (OPEN QUESTION 3b)
+    renotice_on_join: true
+  consent_message:
+    en: "Lab Notetaker would like to record and transcribe this meeting. Reply 'allow' to start. Type 'stop recording' or remove me at any time to stop."
+    fa: "دستیار یادداشت آزمایشگاه می‌خواهد این جلسه را ضبط و پیاده‌سازی کند. برای شروع «اجازه» بنویسید. هر زمان با نوشتن «توقف» یا حذف من، ضبط متوقف می‌شود."
+    ar: "يرغب مساعد الملاحظات في تسجيل هذا الاجتماع وتفريغه نصيًا. اكتب «موافق» للبدء. اكتب «أوقف» أو أزلني في أي وقت للإيقاف."
+  record_video: false
+  languages: [fa, en, ar]
+  arabic:
+    expected: khaliji
+    default_locale: ar-OM
+    primary_dialects: [ar-OM, ar-AE, ar-SA, ar-QA]
+    secondary_dialects: [ar-KW, ar-BH]
+    locale_routing: true
+    review_threshold: 0.55           # below this: highlighted, never a source for action items
+    msa_track: false
+  summary_language: meeting_primary  # meeting_primary | en | fa | ar | per_recipient
+  translations: []                   # e.g. [en] — each adds ~$0.35 per meeting hour
+  # Lab vocabulary sent to Scribe as key terms and used in notes. Built with staff.
+  glossary: []
+  chunking:
+    target_seconds: 300
+    overlap_seconds: 10
+    send_mode: after_meeting         # after_meeting | rolling
+    parallel_uploads: 4
+  asr:
+    provider: elevenlabs_scribe
+    model: scribe_v3
+    diarize: true
+    keyterms: glossary
+    language: auto
+    # Meetings flagged sensitive go here; null = do not record them at all.
+    # OPEN QUESTION 5a: switch to elevenlabs_scribe once its DPA covers clinical audio.
+    sensitive_provider: azure_speech
+    sensitive_region: uaenorth
+    sensitive_keywords: [patient, clinical, "case review", بیمار, مریض, مريض]
+    # Zero data retention (ElevenLabs `enable_logging=false`) needs an Enterprise plan;
+    # the current account is refused (HTTP 403). Standard retention by decision of
+    # 2026-11-19. Set back to true once on Enterprise.
+    no_retention: false
+  speakers:
+    source: platform_timeline
+    ui_speaker_lag_ms: 600
+    min_overlap_share: 0.6
+    min_margin: 0.2
+    reference_clips: auto
+    llm_suggestions: true
+  llm:
+    provider: anthropic
+    model: claude-sonnet-5-5
+    redact_pii: true
+  delivery:
+    mode: review_first               # review_first | auto_internal_only | auto_all
+    allow_external_recipients: false
+    internal_domains: [example-lab.com]
+    attachments: [summary.pdf, transcript.docx]
+    share_link_ttl_days: 30
+  retention_days: { media: 90, transcript: 365, deliveries: 730 }
+  limits: { max_meeting_minutes: 240, lobby_timeout_minutes: 10, alone_timeout_minutes: 2 }
+  budget:
+    monthly_usd_alert: 50
+    monthly_usd_hard_cap: null
+  bot:
+    pool_size: 3

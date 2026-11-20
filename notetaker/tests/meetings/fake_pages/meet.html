@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- A stand-in for the Meet web client: the DOM states the adapter relies on.
+     Driven from tests through window.fake.*  ?mode=lobby|auto|signed_out|broken -->
+<html><head><meta charset="utf-8"><title>Fake Meet</title></head>
+<body>
+<div id="prejoin">
+  <a id="signin" hidden>Sign in</a>
+  <input aria-label="Your name">
+  <div role="button" id="mic" aria-label="Turn off microphone (ctrl + d)" onclick="this.setAttribute('aria-label','Turn on microphone'); window.micOff=true">mic</div>
+  <div role="button" id="cam" aria-label="Turn off camera (ctrl + e)" onclick="this.setAttribute('aria-label','Turn on camera'); window.camOff=true">cam</div>
+  <button id="ask" hidden onclick="fake.state('lobby')">Ask to join</button>
+  <button id="join" hidden onclick="fake.state('call')">Join now</button>
+</div>
+<div id="lobby" hidden>Asking to be let in…</div>
+<div id="denied" hidden>Someone in the call denied your request to join</div>
+<div id="removed" hidden>You've been removed from the meeting</div>
+<div id="ended" hidden>The call has ended</div>
+<div id="call" hidden>
+  <div role="button" aria-label="Leave call" onclick="fake.state('ended'); window.left=true">leave</div>
+  <div role="button" aria-label="Chat with everyone" onclick="document.getElementById('chat').hidden=false">chat</div>
+  <div id="tiles"></div>
+  <div id="chat" role="region" hidden>
+    <div id="msgs"></div>
+    <textarea aria-label="Send a message to everyone"></textarea>
+    <button aria-label="Send a message" onclick="fake.sendOwn()">send</button>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || 'lobby';
+let n = 0;
+window.sentByBot = [];
+const fake = window.fake = {
+  state(s) {
+    for (const id of ['prejoin', 'lobby', 'denied', 'removed', 'ended', 'call'])
+      document.getElementById(id).hidden = id !== s;
+  },
+  admit() { fake.state('call'); }, deny() { fake.state('denied'); },
+  remove() { fake.state('removed'); }, end() { fake.state('ended'); },
+  join(name) {
+    const t = document.createElement('div');
+    t.setAttribute('data-participant-id', 'p' + (++n));
+    t.innerHTML = '<span data-self-name="' + name + '"></span>';
+    t.dataset.name = name;
+    document.getElementById('tiles').appendChild(t);
+  },
+  leaveCall(name) { document.querySelector('[data-name="' + name + '"]')?.remove(); },
+  speaking(names) {
+    for (const t of document.querySelectorAll('[data-participant-id]')) {
+      t.querySelector('.ring')?.remove();
+      if (names.includes(t.dataset.name)) {
+        const r = document.createElement('i'); r.className = 'ring'; r.setAttribute('data-speaking', 'true');
+        t.appendChild(r);
+      }
+    }
+  },
+  say(author, text) {
+    const g = document.createElement('div');
+    g.setAttribute('data-sender-name', author);
+    const m = document.createElement('div');
+    m.setAttribute('data-message-id', 'm' + (++n));
+    const body = document.createElement('div');
+    body.setAttribute('data-message-text', '');
+    body.textContent = text;
+    m.appendChild(body); g.appendChild(m);
+    document.getElementById('msgs').appendChild(g);
+  },
+  tone(on) {  // call audio: a 440 Hz tone the browser plays to its audio output
+    if (on) {
+      fake.ctx = fake.ctx || new AudioContext();
+      fake.osc = fake.ctx.createOscillator();
+      fake.osc.frequency.value = 440;
+      fake.osc.connect(fake.ctx.destination);
+      fake.osc.start();
+    } else if (fake.osc) { fake.osc.stop(); fake.osc = null; }
+  },
+  sendOwn() {
+    const box = document.querySelector('textarea');
+    if (!box.value) return;
+    window.sentByBot.push(box.value);
+    fake.say('You', box.value);
+    box.value = '';
+  },
+};
+// ?demo=1: a scripted call on the page's own timers (independent of the bot's loop)
+if (params.get('demo') === '1') {
+  setTimeout(() => { fake.admit(); fake.join('Sara'); }, 1000);
+  setTimeout(() => { fake.tone(true); fake.speaking(['Sara']); }, 3000);
+  setTimeout(() => { fake.tone(false); fake.speaking([]); }, 6000);
+  setTimeout(() => fake.end(), 8000);
+}
+if (mode === 'broken') { /* never shows a join button */ }
+else {
+  if (mode === 'signed_out') document.getElementById('signin').hidden = false;
+  document.getElementById(mode === 'auto' ? 'join' : 'ask').hidden = false;
+  fake.join('You'); document.querySelector('[data-name="You"]').setAttribute('data-self', '');
+}
+</script>
+</body></html>
