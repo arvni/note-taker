@@ -100,6 +100,23 @@ const fake = window.fake = {
       fake.osc.start();
     } else if (fake.osc) { fake.osc.stop(); fake.osc = null; }
   },
+  // Remote audio like a real call's: each tone goes through its own WebRTC
+  // connection, so the page receives genuine remote audio tracks.
+  async webrtc(freqs = [440, 660]) {
+    const ctx = fake.rtcCtx = fake.rtcCtx || new AudioContext();
+    for (const f of freqs) {
+      const osc = ctx.createOscillator(); osc.frequency.value = f;
+      const dst = ctx.createMediaStreamDestination(); osc.connect(dst); osc.start();
+      const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+      a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate);
+      b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate);
+      b.ontrack = e => { const el = new Audio(); el.muted = true; el.srcObject = e.streams[0]; el.play().catch(() => {}); };
+      dst.stream.getTracks().forEach(tr => a.addTrack(tr, dst.stream));
+      await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+    }
+    await new Promise(r => setTimeout(r, 300));
+  },
   sendOwn() {
     const box = document.querySelector('textarea');
     if (!box.value) return;

@@ -42,6 +42,7 @@ from meetings.bot.consent import (
     StopRecording,
     Tick,
 )
+from meetings.bot.streams import StreamRecorder
 from meetings.bot.timeline import TimelineRecorder
 from meetings.config import MeetingsPolicy
 
@@ -63,6 +64,7 @@ class BotResult:
     started_at: datetime | None = None  # UTC, when recording began
     ended_at: datetime | None = None
     audio_path: Path | None = None  # None unless audio is kept
+    streams_dir: Path | None = None  # per-stream recordings, when kept
     duration_ms: int = 0
     spans: list[dict] = field(default_factory=list)
     roster: list[dict] = field(default_factory=list)
@@ -72,6 +74,7 @@ class BotResult:
     def sidecar(self) -> dict:
         data = asdict(self)
         data["audio_path"] = str(self.audio_path) if self.audio_path else None
+        data["streams_dir"] = str(self.streams_dir) if self.streams_dir else None
         for key in ("consent_at", "started_at", "ended_at"):
             data[key] = data[key].isoformat() if data[key] else None
         data["bot_version"] = __version__
@@ -101,6 +104,7 @@ async def run_bot(
     sample_ms: int = 250,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    streams: StreamRecorder | None = None,
 ) -> BotResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     machine = ConsentMachine(policy, started_at=clock())
@@ -145,12 +149,16 @@ async def run_bot(
             elif isinstance(action, StartRecording):
                 t0 = await asyncio.to_thread(capture.start, out_dir / "capture.flac")
                 recording = True
+                if streams is not None:
+                    await streams.start(page, t0)
                 result.started_at = utcnow()
             elif isinstance(action, StopRecording):
                 result.duration_ms = rel_ms()
                 timeline.finish(result.duration_ms)
                 await asyncio.to_thread(capture.stop)
                 recording = False
+                if streams is not None:
+                    result.streams_dir = await streams.stop(page, keep=action.keep)
                 if action.keep:
                     result.audio_path = capture.path
                 elif capture.path and capture.path.exists():
@@ -160,6 +168,8 @@ async def run_bot(
         return leave
 
     try:
+        if streams is not None:
+            await streams.attach(page)  # before the meeting page loads
         status = await adapter.open(page, url, policy.bot_display_name)
         if status == "lobby":
             machine.handle(InLobby(), clock())
@@ -235,6 +245,8 @@ async def run_bot(
             await asyncio.to_thread(capture.stop)
             result.audio_path = capture.path
             result.outcome = "interrupted"
+            if streams is not None:
+                result.streams_dir = await streams.stop(page, keep=True)
         else:
             result.outcome = "failed"
         result.reason = f"{type(exc).__name__}: {exc}"

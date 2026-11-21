@@ -24,6 +24,7 @@ from meetings.asr.providers import is_sensitive
 from meetings.bot.adapters import adapter_for
 from meetings.bot.capture import AudioCapture, PulseCapture
 from meetings.bot.runner import BotResult, run_bot
+from meetings.bot.streams import StreamRecorder
 from meetings.config import MeetingsPolicy, Settings
 from meetings.delivery.mailer import Mailer, MailerUnavailable, build_mailer
 from meetings.delivery.service import send_outcome_notice
@@ -158,7 +159,10 @@ async def attend(
     out_dir: Path = media.meeting_dir(meeting.uid) / "bot"
 
     async with launch() as page:
-        result = await run_bot(page, adapter, capture, policy, url=meeting.url, out_dir=out_dir)
+        streams = StreamRecorder(out_dir) if policy.bot.record_streams else None
+        result = await run_bot(
+            page, adapter, capture, policy, url=meeting.url, out_dir=out_dir, streams=streams
+        )
     if store_result(session, meeting, result, media=media, policy=policy):
         if process is not None:
             process(meeting)

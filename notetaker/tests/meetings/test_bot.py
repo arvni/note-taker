@@ -125,7 +125,7 @@ def fast_policy(strict: bool = False) -> MeetingsPolicy:
     return policy
 
 
-def run_scenario(tmp_path, mode, steps, policy=None):
+def run_scenario(tmp_path, mode, steps, policy=None, streams=None):
     policy = policy or fast_policy()
 
     async def scenario(page):
@@ -140,6 +140,7 @@ def run_scenario(tmp_path, mode, steps, policy=None):
             out_dir=tmp_path / "bot",
             clock=script.clock,
             sleep=script.sleep,
+            streams=streams,
         )
         state = await page.evaluate(
             "({sent: window.sentByBot, mic: !!window.micOff, cam: !!window.camOff})"

@@ -223,6 +223,9 @@ class BotPolicy(BaseModel):
     join_lead_minutes: float = 2
     # With no end time from the calendar, stop trying to join after this.
     assumed_length_minutes: float = 60
+    # Also record each incoming WebRTC audio stream on its own (bot/streams.py),
+    # so voices can be tied to the device they came from.
+    record_streams: bool = True
 
 
 class MeetingsPolicy(BaseModel):
