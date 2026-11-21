@@ -149,9 +149,7 @@ class MeetAdapter:
         button = self._loc(page, "chat_open")
         if await button.is_visible():
             await button.click()
-            await self._loc(page, "chat_input").wait_for(
-                state="visible", timeout=10_000
-            )
+            await self._loc(page, "chat_input").wait_for(state="visible", timeout=10_000)
 
     async def post_chat(self, page, text: str) -> None:
         await self._open_chat(page)

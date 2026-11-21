@@ -487,3 +487,13 @@ def test_waiting_room_with_leave_button_is_not_admission():
             return waiting, admitted
 
     assert asyncio.run(main()) == ("lobby", "in_call")
+
+
+def test_stale_chromium_lock_is_cleared(tmp_path):
+    from meetings.bot.browser import clear_stale_locks
+
+    (tmp_path / "SingletonLock").symlink_to("dead-host-123")  # dangling, as Chromium leaves it
+    (tmp_path / "SingletonCookie").write_text("x")
+    (tmp_path / "Cookies").write_text("keep")
+    clear_stale_locks(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Cookies"]

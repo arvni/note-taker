@@ -29,12 +29,26 @@ def chromium_args(silence_wav: Path | None) -> list[str]:
     return args
 
 
+def clear_stale_locks(profile: Path) -> None:
+    """Remove Chromium's profile lock left by a bot that was killed.
+
+    Chromium refuses a locked profile (exit code 21). Each profile directory is
+    used by one bot at a time (the pool gives every slot its own copy), so a
+    lock found at launch is always stale.
+    """
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        path = profile / name
+        if path.is_symlink() or path.exists():
+            path.unlink()
+
+
 @asynccontextmanager
 async def launch_page(settings: Settings, account: str):
     from playwright.async_api import async_playwright
 
     profile = settings.bot_profiles_dir / account
     profile.mkdir(parents=True, exist_ok=True)
+    clear_stale_locks(profile)
     silence = profile / "silence.wav"
     if not silence.exists():
         _write_silence(silence)
