@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # fathom's Recordings folder (shared volume). Finished meetings are published
     # there in the same layout as Fireflies downloads. Unset: not published.
     recordings_dir: Path | None = None
+    # fathom's server, called (bearer internal_token) when a meeting is
+    # published so fathom emails the notes. When set, fathom does all email.
+    fathom_url: str = ""
     # Run the bot pool in this process (only in the bot image).
     bot_pool: bool = False
 

@@ -343,12 +343,19 @@ class Pipeline:
         """Into fathom's Recordings folder, when one is configured."""
         if self.settings.recordings_dir is None:
             return
-        from meetings.publish import publish_recording
+        from meetings.publish import notify_fathom, publish_recording
 
-        publish_recording(self.session, meeting, self.settings.recordings_dir)
+        if publish_recording(self.session, meeting, self.settings.recordings_dir):
+            # Best effort: if fathom is down the bot pool retries; never fails the stage.
+            notify_fathom(self.session, meeting, self.settings)
 
     def _stage_deliver(self, meeting: Meeting) -> None:
-        """Per ``delivery.mode``; by default only the "ready for review" notice."""
+        """Per ``delivery.mode``; by default only the "ready for review" notice.
+
+        Inside fathom (``fathom_url`` set) fathom sends all email: skipped here.
+        """
+        if self.settings.fathom_url:
+            return
         try:
             mailer = self._mailer_factory()
         except MailerUnavailable as exc:

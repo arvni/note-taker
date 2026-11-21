@@ -63,6 +63,7 @@ type Config struct {
 	NotetakerInterval  time.Duration
 	NotetakerHorizon   time.Duration
 	NotetakerProviders []string
+	NotetakerNotify    bool // email the notes to attendees when a meeting is published
 
 	SessionKey string
 	SessionTTL time.Duration
@@ -164,6 +165,7 @@ func Load() (*Config, error) {
 		NotetakerInterval:  dur("NOTETAKER_INTERVAL", time.Minute),
 		NotetakerHorizon:   dur("NOTETAKER_HORIZON", 24*time.Hour),
 		NotetakerProviders: splitCSV(env("NOTETAKER_PROVIDERS", "google_meet")),
+		NotetakerNotify:    env("NOTETAKER_NOTIFY_ATTENDEES", "1") != "0",
 
 		SessionKey: env("SESSION_KEY", ""),
 		SessionTTL: dur("SESSION_TTL", 30*time.Minute),

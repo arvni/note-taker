@@ -398,6 +398,10 @@ func serve(cfg *config.Config) {
 		WithSend(onboardingResolve, calRepo.MatchAttendees, db.OrgID(cfg.AdminOrgID)).
 		WithImport(firefliesKeyFor).
 		Register(mux)
+	// In-house notetaker: it calls back here when a meeting is published, and the
+	// notes are emailed like Fireflies notes. 404 unless NOTETAKER_TOKEN is set.
+	httpx.NewNotetakerHandler(cfg.FirefliesDownloadDir, cfg.NotetakerToken, db.OrgID(cfg.AdminOrgID),
+		cfg.NotetakerNotify, onboardingResolve, calRepo.MatchAttendees).Register(mux)
 	httpx.NewSettingsHandler(zohoSettings, appSettings, auth, zohoRedirect, googleRedirect).Register(mux)
 	if spaFS, err := web.SPA(); err == nil {
 		httpx.NewSPAHandler(spaFS).Register(mux)

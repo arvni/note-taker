@@ -27,6 +27,15 @@
 > One `notetaker` service (bot image) in `docker-compose.prod.yml`. The
 > notetaker still uses SQLite in its own volume; Postgres comes with the review
 > UI. Next: email via fathom's sender (3), keys in Settings (4), review UI (5).
+>
+> **Done 2026-11-21 — step 3 (email through fathom):** after publishing, the
+> notetaker calls `POST /internal/notetaker/published` on fathom's server
+> (bearer token; Caddy refuses `/internal/*` from outside). fathom emails the
+> attendees with the Fireflies email and attachments, writes `.notified` (kept
+> across re-publishes) so nobody gets it twice; failures are retried every 10
+> minutes for a day. With `MEETINGS_FATHOM_URL` set the notetaker sends no
+> email itself. `meetings.delivery` is now unused in fathom and can be removed
+> with the old review pages (step 5).
 
 # Meeting Notetaker: Implementation Plan (Stage 1)
 

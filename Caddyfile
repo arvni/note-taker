@@ -2,5 +2,7 @@
 # Caddy obtains and renews a Let's Encrypt certificate automatically.
 calendar-sync.example.com {
 	encode gzip
+	# Service-to-service routes (the notetaker, on the Docker network): never public.
+	respond /internal/* 404
 	reverse_proxy server:8080
 }

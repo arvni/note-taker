@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from common.timeutil import utcnow
 from meetings.config import MeetingsPolicy, Settings
 from meetings.models import Meeting
+from meetings.publish import retry_notifications
 from meetings.schedule import due, expire
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,7 @@ class BotPool:
         with self.session_factory() as session:
             now = self.clock()
             expire(session, self.policy, now=now)
+            retry_notifications(session, self.settings, now=now)
             for meeting in due(session, self.policy, now=now):
                 slot = self._free_slot()
                 if slot is None:

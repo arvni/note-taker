@@ -16,18 +16,23 @@ lists a half-written meeting; re-publishing (new export version) replaces it.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from common.timeutil import utcnow
+from meetings.config import Settings
 from meetings.exports.bundle import consent_line
 from meetings.exports.service import latest_artifacts
 from meetings.models import Capture, Meeting, Participant
 
+logger = logging.getLogger(__name__)
 _SLUG = re.compile(r"[^A-Za-z0-9]+")  # same rule as fathom's Fireflies download
 
 
@@ -89,9 +94,74 @@ def publish_recording(session: Session, meeting: Meeting, root: Path) -> Path | 
         json.dumps(metadata(session, meeting), ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    # Same meeting under an older name (title or date changed): replace it.
+    # Same meeting under an older name (title or date changed): replace it, but
+    # keep fathom's "already emailed" marker so a re-publish never re-sends.
     for old in root.glob(f"*{folder_suffix(meeting)}"):
         if old.is_dir() and not old.name.startswith("."):
+            if (old / NOTIFIED_MARKER).exists():
+                shutil.copyfile(old / NOTIFIED_MARKER, staging / NOTIFIED_MARKER)
             shutil.rmtree(old)
     staging.rename(final)
+    meeting.published_dir = final.name
+    meeting.published_at = meeting.published_at or utcnow()
+    session.commit()
     return final
+
+
+NOTIFIED_MARKER = ".notified"  # written by fathom once the notes were emailed
+NOTIFY_RETRY = timedelta(minutes=10)
+NOTIFY_GIVE_UP = timedelta(days=1)
+
+
+def notify_fathom(
+    session: Session,
+    meeting: Meeting,
+    settings: Settings,
+    *,
+    post=None,
+    now: datetime | None = None,
+) -> bool:
+    """Tell fathom the meeting is in Recordings; fathom emails the attendees.
+
+    True once fathom has handled it (sent, already sent, or nothing to send).
+    False when it should be retried later; the error is kept on the meeting.
+    """
+    if not settings.fathom_url or not meeting.published_dir or meeting.notified_at:
+        return meeting.notified_at is not None
+    now = now or utcnow()
+    meeting.notify_attempted_at = now
+    post = post or httpx.post
+    try:
+        response = post(
+            settings.fathom_url.rstrip("/") + "/internal/notetaker/published",
+            json={"dir": meeting.published_dir},
+            headers={"Authorization": f"Bearer {settings.internal_token}"},
+            timeout=60,
+        )
+        ok = response.status_code == 200
+        answer = f"fathom answered {response.status_code}: {response.text[:300]}"
+        meeting.notify_error = None if ok else answer
+    except httpx.HTTPError as exc:
+        ok, meeting.notify_error = False, f"fathom unreachable: {exc}"[:500]
+    if ok:
+        meeting.notified_at = now
+    else:
+        logger.warning("notify fathom for %s failed: %s", meeting.uid, meeting.notify_error)
+    session.commit()
+    return ok
+
+
+def retry_notifications(session: Session, settings: Settings, *, now: datetime, post=None) -> int:
+    """Re-try telling fathom (pool tick): every 10 minutes, for up to a day."""
+    if not settings.fathom_url:
+        return 0
+    pending = session.scalars(
+        select(Meeting).where(
+            Meeting.published_dir.is_not(None),
+            Meeting.notified_at.is_(None),
+            Meeting.notify_attempted_at.is_not(None),
+            Meeting.notify_attempted_at <= now - NOTIFY_RETRY,
+            Meeting.published_at >= now - NOTIFY_GIVE_UP,
+        )
+    )
+    return sum(notify_fathom(session, m, settings, post=post, now=now) for m in list(pending))

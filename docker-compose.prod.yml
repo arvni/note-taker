@@ -74,6 +74,7 @@ services:
       MEETINGS_BOT_POOL: "true"
       MEETINGS_BOT_SLOTS: "3"               # >= bot.pool_size in notetaker/config/policy.yml
       MEETINGS_RECORDINGS_DIR: /app/recordings
+      MEETINGS_FATHOM_URL: http://server:8080   # fathom emails the notes (one email path)
     volumes:
       - notetaker_data:/app/data            # its database, audio and exports
       - bot_profiles:/app/profiles          # signed-in browser profile: as private as a password

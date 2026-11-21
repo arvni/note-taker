@@ -254,3 +254,88 @@ def test_internal_api_requires_bearer_token(mengine, mpolicy, msettings, msessio
 
 def test_null_attendees_are_accepted():
     assert ScheduledItem(key="k", url=MEET, starts_at=NOW, attendees=None).attendees == []
+
+
+# -------------------------------------------------------------- notify fathom
+class FakeResponse:
+    def __init__(self, status, text="{}"):
+        self.status_code, self.text = status, text
+
+
+def _published(msession, processed, msettings, tmp_path):
+    from meetings.publish import publish_recording
+
+    settings = msettings.model_copy(
+        update={"fathom_url": "http://server:8080/", "internal_token": TOKEN}
+    )
+    publish_recording(msession, processed, tmp_path / "rec")
+    return settings
+
+
+def test_notify_fathom_posts_folder_with_token(msession, processed, msettings, tmp_path):
+    from meetings.publish import notify_fathom
+
+    settings = _published(msession, processed, msettings, tmp_path)
+    calls = []
+
+    def post(url, **kw):
+        calls.append((url, kw))
+        return FakeResponse(200)
+
+    assert notify_fathom(msession, processed, settings, post=post, now=NOW)
+    url, kw = calls[0]
+    assert url == "http://server:8080/internal/notetaker/published"
+    assert kw["json"] == {"dir": processed.published_dir}
+    assert kw["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert processed.notified_at == NOW
+    assert notify_fathom(msession, processed, settings, post=post) and len(calls) == 1  # done
+
+
+def test_notify_fathom_failure_is_retried_then_given_up(msession, processed, msettings, tmp_path):
+    import httpx
+
+    from meetings.publish import notify_fathom, retry_notifications
+
+    settings = _published(msession, processed, msettings, tmp_path)
+    processed.published_at = NOW
+    attempts = []
+
+    def down(url, **kw):
+        attempts.append(1)
+        raise httpx.ConnectError("refused")
+
+    assert not notify_fathom(msession, processed, settings, post=down, now=NOW)
+    assert "unreachable" in processed.notify_error
+    assert retry_notifications(msession, settings, now=NOW + timedelta(minutes=5), post=down) == 0
+    assert len(attempts) == 1  # too soon
+    retry_notifications(msession, settings, now=NOW + timedelta(minutes=11), post=down)
+    assert len(attempts) == 2
+    retry_notifications(msession, settings, now=NOW + timedelta(days=2), post=down)
+    assert len(attempts) == 2  # gave up after a day
+
+    up = lambda url, **kw: FakeResponse(200)  # noqa: E731
+    processed.published_at = NOW + timedelta(minutes=20)
+    assert retry_notifications(msession, settings, now=NOW + timedelta(minutes=30), post=up) == 1
+    assert processed.notified_at is not None and processed.notify_error is None
+
+
+def test_republish_keeps_fathoms_sent_marker(msession, processed, tmp_path):
+    from meetings.publish import publish_recording
+
+    root = tmp_path / "rec"
+    first = publish_recording(msession, processed, root)
+    (first / ".notified").write_text("2026-11-20T10:00:00Z")
+    processed.title = "Renamed"
+    second = publish_recording(msession, processed, root)
+    assert second != first and (second / ".notified").exists()
+
+
+def test_inside_fathom_the_notetaker_sends_no_email(msession, mpolicy, msettings, processed):
+    from meetings.pipeline import Pipeline
+
+    class Boom:
+        def __call__(self):
+            raise AssertionError("must not build a mailer")
+
+    settings = msettings.model_copy(update={"fathom_url": "http://server:8080"})
+    Pipeline(msession, settings, mpolicy, mailer_factory=Boom())._stage_deliver(processed)

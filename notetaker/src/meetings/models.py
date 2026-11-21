@@ -86,6 +86,13 @@ class Meeting(TimestampMixin, Base):
     attendee_emails: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     scheduled_start: Mapped[datetime | None] = mapped_column(DateTime)
     scheduled_end: Mapped[datetime | None] = mapped_column(DateTime)
+    # fathom Recordings folder this meeting was published to, and whether fathom
+    # has been told (it then emails the attendees).
+    published_dir: Mapped[str | None] = mapped_column(String(200))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime)  # first publish
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    notify_attempted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    notify_error: Mapped[str | None] = mapped_column(Text)
     actual_start: Mapped[datetime | None] = mapped_column(DateTime)
     actual_end: Mapped[datetime | None] = mapped_column(DateTime)
     duration_ms: Mapped[int | None] = mapped_column(Integer)
