@@ -523,3 +523,37 @@ def test_bot_ignores_its_own_notice_whoever_meet_says_sent_it():
     adapter.remember_posted(notice)
     mine = [m.from_bot for m in asyncio.run(adapter.chat_messages(Page()))]
     assert mine == [True, True, False]
+
+
+def test_chat_read_like_real_meet_pending_copy_and_pin_icon():
+    """Real Meet: own message shows pending (temp id), then a saved copy; every
+    message carries a pin button whose icon text is "keep"."""
+    from meetings.bot.adapters.meet import MeetAdapter
+
+    async def main():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(f"{FAKE}?mode=auto")
+            await page.evaluate("fake.state('call')")
+            adapter = MeetAdapter()
+            notice = "Lab Notetaker would like to record. Reply 'allow'. Type 'stop recording'."
+            await adapter.post_chat(page, notice)
+            pending = await adapter.chat_messages(page)
+            await page.wait_for_timeout(500)  # the saved copy replaces it
+            await page.evaluate("fake.say('Sara', 'allow')")
+            saved = await adapter.chat_messages(page)
+            await browser.close()
+            return pending, saved
+
+    pending, saved = asyncio.run(main())
+    assert [(m.text, m.from_bot) for m in pending] == [(
+        "Lab Notetaker would like to record. Reply 'allow'. Type 'stop recording'.", True
+    )]  # fmt: skip
+    assert [(m.text, m.from_bot) for m in saved] == [
+        ("Lab Notetaker would like to record. Reply 'allow'. Type 'stop recording'.", True),
+        ("allow", False),  # not "allow keep"
+    ]
+    assert saved[0].id != pending[0].id

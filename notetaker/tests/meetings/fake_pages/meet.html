@@ -55,16 +55,28 @@ const fake = window.fake = {
       }
     }
   },
-  say(author, text) {
+  // Mirrors real Meet (2026-11-21): a message's id is on its text element AND on
+  // its pin button, whose icon font renders the word "keep"; a message the bot
+  // sends first shows as data-pending with a temporary id, then is replaced by
+  // the saved copy (no sender name on either).
+  say(author, text, opts = {}) {
     const g = document.createElement('div');
-    g.setAttribute('data-sender-name', author);
+    if (author) g.setAttribute('data-sender-name', author);
+    const id = opts.id || 'spaces/x/messages/' + (++n);
     const m = document.createElement('div');
-    m.setAttribute('data-message-id', 'm' + (++n));
-    const body = document.createElement('div');
-    body.setAttribute('data-message-text', '');
+    m.setAttribute('data-message-id', id);
+    if (opts.pending) m.setAttribute('data-pending', 'true');
+    const body = document.createElement('span');
     body.textContent = text;
     m.appendChild(body); g.appendChild(m);
+    if (!opts.pending) {
+      const pin = document.createElement('div');
+      pin.setAttribute('data-message-id', id);
+      pin.innerHTML = '<button aria-label="Pin message"><i aria-hidden="true">keep</i></button>';
+      g.appendChild(pin);
+    }
     document.getElementById('msgs').appendChild(g);
+    return g;
   },
   tone(on) {  // call audio: a 440 Hz tone the browser plays to its audio output
     if (on) {
@@ -78,8 +90,10 @@ const fake = window.fake = {
   sendOwn() {
     const box = document.querySelector('textarea');
     if (!box.value) return;
-    window.sentByBot.push(box.value);
-    fake.say('You', box.value);
+    const text = box.value;
+    window.sentByBot.push(text);
+    const tmp = fake.say('', text, {pending: true, id: String(Date.now())});
+    setTimeout(() => { tmp.remove(); fake.say('', text); }, 300);
     box.value = '';
   },
 };

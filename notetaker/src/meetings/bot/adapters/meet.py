@@ -73,13 +73,29 @@ _JS_TILES = """
 """
 
 _JS_CHAT = """
-([msgSel, senderSel, textSel]) => [...document.querySelectorAll(msgSel)].map(m => {
-  const g = m.closest(senderSel);
-  const t = m.querySelector(textSel) || m;
-  return {id: m.getAttribute('data-message-id'),
-          author: g ? g.getAttribute('data-sender-name') : '',
-          text: (t.textContent || '').trim()};
-})
+([msgSel, senderSel, textSel]) => {
+  // One row per message id. Real Meet puts the id on the text AND on the pin
+  // button (icon font text "keep"): icons and buttons are dropped, copies merged.
+  const rows = new Map();
+  for (const m of document.querySelectorAll(msgSel)) {
+    const id = m.getAttribute('data-message-id');
+    if (!id) continue;
+    const c = (m.querySelector(textSel) || m).cloneNode(true);
+    c.querySelectorAll('i, button, [role="button"], [aria-hidden="true"]').forEach(e => e.remove());
+    const text = (c.textContent || '').trim();
+    const g = m.closest(senderSel);
+    const author = g ? (g.getAttribute('data-sender-name') || '') : '';
+    const pending = m.getAttribute('data-pending') === 'true';
+    const prev = rows.get(id) || {id, author: '', text: '', pending: false};
+    rows.set(id, {
+      id,
+      author: prev.author || author,
+      text: text.length > prev.text.length ? text : prev.text,
+      pending: prev.pending || pending,
+    });
+  }
+  return [...rows.values()].filter(r => r.text);
+}
 """
 
 
@@ -196,7 +212,8 @@ class MeetAdapter:
             author = (row.get("author") or "").strip()
             text = row.get("text", "")
             mine = (
-                author.casefold() in SELF_AUTHORS
+                row.get("pending", False)  # only this browser's own sends are pending
+                or author.casefold() in SELF_AUTHORS
                 or author == self.display_name
                 or self._own_text(text)
             )

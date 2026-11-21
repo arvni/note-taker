@@ -108,10 +108,21 @@ async def run_bot(
     result = BotResult(url=url, platform=adapter.platform, outcome="failed", reason="")
     t0: float | None = None  # monotonic time audio started
     seen: set[str] | None = None  # chat ids already handled
-    # Diagnostics for adapting selectors to a platform's real page: snapshots of
-    # the page 20 s and 60 s into the recording. Off unless explicitly enabled;
-    # the files hold names and chat text, so only for test meetings.
-    dom_dumps = [20, 60] if os.environ.get("MEETINGS_BOT_DUMP_DOM") == "1" else []
+    # Diagnostics for adapting selectors to a platform's real page: page
+    # snapshots (on the first chat read, then 20 s and 60 s in) written to the
+    # directory MEETINGS_BOT_DUMP_DOM names, and every chat message read is
+    # logged. Off unless enabled; holds names and chat text: test meetings only.
+    dump_env = os.environ.get("MEETINGS_BOT_DUMP_DOM", "")
+    dump_dir = Path(dump_env) if dump_env else None
+    dom_dumps = [0, 20, 60] if dump_dir else []
+    started_s = clock()
+
+    async def snapshot() -> None:
+        if dom_dumps and clock() - started_s >= dom_dumps[0]:
+            dump_dir.mkdir(parents=True, exist_ok=True)
+            path = dump_dir / f"dom-{int(clock() - started_s)}s.html"
+            dom_dumps.pop(0)
+            path.write_text(await page.content(), encoding="utf-8")
     known: set[str] = set()  # roster names already seen
     recording = False
     errors = 0
@@ -176,6 +187,14 @@ async def run_bot(
                         events.append(MeetingEnded())
                     else:
                         messages = await adapter.chat_messages(page)
+                        if dump_dir:
+                            await snapshot()
+                            for m in messages:
+                                if seen is None or m.id not in seen:
+                                    logger.info(
+                                        "chat read: id=%s author=%r bot=%s new=%s text=%r",
+                                        m.id, m.author, m.from_bot, seen is not None, m.text[:120],
+                                    )  # fmt: skip
                         if seen is None:  # history from before we joined never counts
                             seen = {m.id for m in messages}
                         for m in messages:
@@ -191,9 +210,6 @@ async def run_bot(
                             timeline.sample_speakers(
                                 rel_ms(), set(await adapter.active_speakers(page))
                             )
-                            if dom_dumps and rel_ms() >= dom_dumps[0] * 1000:
-                                snapshot = out_dir / f"dom-{dom_dumps.pop(0)}s.html"
-                                snapshot.write_text(await page.content(), encoding="utf-8")
                 errors = 0
             except BotSignedOut:
                 raise
