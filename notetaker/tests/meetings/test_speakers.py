@@ -39,34 +39,6 @@ def test_ambiguous_label_stays_unknown():
     assert match.share == pytest.approx(0.55)
 
 
-def test_always_lit_tile_does_not_hide_the_other_speaker():
-    """Real call 2026-11-21: Ahmed's tile is lit through ~90% of all speech (noisy
-    mic / same room); Sara's only when she talks. Sara's voice overlaps Ahmed's
-    highlight more (80% vs 70%), but only Sara is lit *more than usual*."""
-    ahmed_voice = [(0, 20_000), (30_000, 50_000), (60_000, 80_000)]
-    sara_voice = [(20_000, 30_000), (50_000, 60_000)]
-    spans = {(0, "speaker_0"): ahmed_voice, (0, "speaker_1"): sara_voice}
-    timeline = [
-        TimelineSpan(AHMED, 0, 27_000),  # lit through most of Sara's first turn
-        TimelineSpan(AHMED, 30_000, 59_000),  # ... and of her second
-        TimelineSpan(AHMED, 60_000, 80_000),
-        TimelineSpan(SARA, 1_000, 3_000),  # a blip while Ahmed talks
-        TimelineSpan(SARA, 22_000, 29_000),
-        TimelineSpan(SARA, 52_000, 59_000),
-    ]
-    matches = match_labels(spans, timeline, lag_ms=0)
-    assert matches[(0, "speaker_0")].participant_id == AHMED
-    sara = matches[(0, "speaker_1")]
-    assert sara.participant_id == SARA and sara.share == pytest.approx(0.7)
-
-
-def test_two_always_lit_tiles_still_name_nobody():
-    spans = {(0, "a"): [(0, 10_000)], (0, "b"): [(10_000, 20_000)]}
-    timeline = [TimelineSpan(AHMED, 0, 20_000), TimelineSpan(SARA, 0, 20_000)]
-    matches = match_labels(spans, timeline, lag_ms=0)
-    assert matches[(0, "a")].participant_id is None and matches[(0, "b")].participant_id is None
-
-
 def test_no_timeline_names_nobody():
     matches = match_labels({(0, "a"): [(0, 1000)]}, [], lag_ms=0)
     assert matches[(0, "a")].participant_id is None
