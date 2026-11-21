@@ -112,9 +112,13 @@ def browser_run(coro_fn):
     return asyncio.run(main())
 
 
-def fast_policy() -> MeetingsPolicy:
-    """Real rules, short clocks: lobby 30 s, consent 20 s, alone 10 s."""
+def fast_policy(strict: bool = False) -> MeetingsPolicy:
+    """Real rules, short clocks: lobby 30 s, consent 20 s, alone 10 s.
+
+    strict: the optional mode where auto-admission needs an "allow" in chat.
+    """
     policy = MeetingsPolicy(consent_message={"en": "Reply allow to start."})
+    policy.consent.require_chat_allow_if_auto_admitted = strict
     policy.limits.lobby_timeout_minutes = 0.5
     policy.limits.alone_timeout_minutes = 10 / 60
     policy.consent.consent_wait_minutes = 20 / 60
@@ -193,6 +197,7 @@ def test_auto_admitted_waits_for_allow(tmp_path):
             (3, "fake.say('Ali', 'allow')"),
             (6, "fake.say('Ali', 'stop recording')"),
         ],
+        fast_policy(strict=True),
     )
     assert page["sent"][0] == "Reply allow to start."
     assert result.consent_method == "chat_allow"
@@ -212,7 +217,7 @@ def test_chat_history_from_before_joining_is_ignored(tmp_path):
             page,
             MeetAdapter(),
             FakeCapture(script.clock),
-            fast_policy(),
+            fast_policy(strict=True),
             url=f"{FAKE}?mode=auto",
             out_dir=tmp_path / "bot",
             clock=script.clock,
@@ -231,8 +236,20 @@ def _no_reload(goto):
 
 
 def test_auto_admitted_nobody_allows(tmp_path):
-    result, capture, _ = run_scenario(tmp_path, "auto", [(1, "fake.join('Sara')")])
+    result, capture, _ = run_scenario(
+        tmp_path, "auto", [(1, "fake.join('Sara')")], fast_policy(strict=True)
+    )
     assert result.outcome == "consent_declined" and capture.started == 0
+
+
+def test_auto_admitted_records_at_once_by_default(tmp_path):
+    """Decision 2026-11-21: being in the meeting is enough; no "reply allow"."""
+    result, capture, page = run_scenario(
+        tmp_path, "auto", [(1, "fake.join('Sara')"), (4, "fake.say('Sara', 'stop recording')")]
+    )
+    assert result.consent_method == "joined" and capture.started == 1
+    assert "allow" not in page["sent"][0].lower() and "recording" in page["sent"][0]
+    assert result.outcome == "stopped_by_attendee"
 
 
 def test_removed_while_recording(tmp_path):

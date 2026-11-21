@@ -106,7 +106,9 @@ Stage 1 delivers **A for Google Meet and Teams, + D (upload)**. Stage 2 adds C (
 **Gate 1: admission.** The bot always asks to join under the visible name `Lab Notetaker (recording)`. The host sees this request in the lobby or "Ask to join" prompt and decides.
 - Not admitted within `lobby_timeout_minutes` (10), or **denied** → state `not_admitted`. Nothing was captured. The organiser gets a short note ("the notetaker was not admitted"). **The bot does not retry.**
 
-**Gate 2: explicit allow, needed only when admission was automatic.** Meet and Teams may let an invited or same-organisation account in without asking, depending on tenant and meeting settings. Being let in automatically is not consent, so in that case:
+> **Decision 2026-11-21 (owner):** being in the meeting is enough. When the bot is let in automatically it records at once (`consent_method` "joined") and posts the "this meeting is being recorded" notice; "stop recording" or removing the bot still stops and discards. The allow step below is kept as an option: `consent.require_chat_allow_if_auto_admitted: true`.
+
+**Gate 2: explicit allow, needed only when admission was automatic.** *(optional since 2026-11-21)* Meet and Teams may let an invited or same-organisation account in without asking, depending on tenant and meeting settings. Being let in automatically is not consent, so in that case:
 1. The bot joins with its **microphone and camera off and captures nothing**.
 2. It posts the consent message in chat (EN/FA/AR) asking someone to reply **`allow`** (also accepted: `اجازه`, `موافقم`, `موافق`, `سماح`, `yes record`).
 3. When an `allow` reply from a non-bot participant is seen, recording starts. Who allowed it, and when, is logged in `meetings.consent_*`.

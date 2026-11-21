@@ -99,10 +99,11 @@ class Settings(BaseSettings):
 # Policy (spec §10)
 # --------------------------------------------------------------------------
 class ConsentPolicy(BaseModel):
-    # Fixed by decision (spec §3.4.1): there is no "record anyway". These exist in
-    # the file for readability; any other value fails validation.
+    # The bot never records from outside a meeting: being let in is required.
     require_admission: Literal[True] = True
-    require_chat_allow_if_auto_admitted: Literal[True] = True
+    # Decision 2026-11-21: being in the meeting is enough, even when the platform
+    # let the bot in without a click. True brings back the "reply allow" step.
+    require_chat_allow_if_auto_admitted: bool = False
     consent_wait_minutes: float = 5
     allow_words: list[str] = Field(
         default_factory=lambda: ["allow", "yes record", "اجازه", "موافقم", "موافق", "سماح"]

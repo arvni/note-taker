@@ -28,7 +28,10 @@ from meetings.config import ConsentPolicy, MeetingsPolicy
 
 @pytest.fixture
 def policy() -> MeetingsPolicy:
-    return MeetingsPolicy()
+    """The optional strict mode: auto-admission needs an "allow" in chat."""
+    p = MeetingsPolicy()
+    p.consent.require_chat_allow_if_auto_admitted = True
+    return p
 
 
 def machine(policy):
@@ -140,9 +143,15 @@ def test_late_joiner_sees_the_request_again(policy):
     assert m.handle(Roster(("Sara", "Ali"), joined=("Ali",)), 20) == [PostNotice("consent_request")]
 
 
-def test_auto_admission_cannot_be_configured_as_consent():
-    with pytest.raises(pydantic.ValidationError):
-        ConsentPolicy(require_chat_allow_if_auto_admitted=False)
+def test_default_auto_admission_records_at_once_and_announces():
+    m = ConsentMachine(MeetingsPolicy(), started_at=0.0)
+    assert m.handle(Admitted(automatically=True), 5) == [StartRecording(), PostNotice("recording")]
+    assert (m.state, m.consent_method, m.consent_at) == (State.RECORDING, "joined", 5)
+    m.handle(Chat("Sara", "stop recording"), 9)  # anyone can still stop it
+    assert m.state == State.STOPPED_BY_ATTENDEE
+
+
+def test_admission_itself_cannot_be_switched_off():
     with pytest.raises(pydantic.ValidationError):
         ConsentPolicy(require_admission=False)
 

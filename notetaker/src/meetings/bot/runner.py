@@ -123,6 +123,7 @@ async def run_bot(
             path = dump_dir / f"dom-{int(clock() - started_s)}s.html"
             dom_dumps.pop(0)
             path.write_text(await page.content(), encoding="utf-8")
+
     known: set[str] = set()  # roster names already seen
     recording = False
     errors = 0

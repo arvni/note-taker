@@ -63,6 +63,8 @@ def consent_line(meeting: Meeting) -> str:
     if meeting.consent_method == "admitted":
         host = meeting.consent_by or "the host"
         return f"Recorded with consent: notetaker admitted by {host} at {when}."
+    if meeting.consent_method == "joined":
+        return f"Recorded from {when}: the notetaker was in the meeting and announced it in chat."
     if meeting.consent_method == "chat_allow":
         who = meeting.consent_by or "a participant"
         return f"Recorded with consent: {who} replied 'allow' at {when}."

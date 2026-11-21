@@ -5,9 +5,11 @@ with end states ``not_admitted``, ``consent_declined``,
 ``stopped_by_attendee`` and ``captured`` (the meeting finished normally).
 
 * Gate 1: the host admitted the bot from the lobby. That click is consent.
-* Gate 2: the bot got in *without* anyone admitting it. That is not consent;
-  it records only after a person replies with an allow word, and leaves if
-  nobody does within ``consent_wait_minutes``.
+* Gate 2: the bot got in *without* anyone admitting it. By default it records
+  straight away and announces it (``consent_method`` "joined"). With
+  ``require_chat_allow_if_auto_admitted`` it instead records only after a
+  person replies with an allow word, and leaves if nobody does within
+  ``consent_wait_minutes``.
 * Anyone can stop it at any time. Removing the bot counts as a stop.
 
 Words are matched strictly. An allow must be the whole message (``allow``,
@@ -206,6 +208,8 @@ class ConsentMachine:
         if isinstance(event, Admitted) and state in (State.JOINING, State.WAITING_IN_LOBBY):
             if not event.automatically:
                 return self._start(now, "admitted", "the host")
+            if not consent.require_chat_allow_if_auto_admitted:
+                return self._start(now, "joined", "")
             self.state, self._request_at = State.AWAITING_CONSENT, now
             return [PostNotice("consent_request")]
 
