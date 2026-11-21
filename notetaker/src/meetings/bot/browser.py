@@ -71,32 +71,61 @@ SIGN_IN_URLS = {
 }
 
 
+def login_command(executable: str, profile: Path, url: str) -> list[str]:
+    """A plain Chromium window on the bot's profile: no automation attached.
+
+    Google refuses to sign in to browsers driven by automation ("This browser
+    or app may not be secure"), so the person signs in to an ordinary window.
+    ``--no-sandbox`` matches how Playwright already runs Chromium in the
+    container (no user namespaces there).
+    """
+    return [
+        executable,
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--no-sandbox",
+        "--window-size=1280,720",
+        url,
+    ]
+
+
 async def interactive_login(
     settings: Settings, account: str, platform: str, *, minutes: int
 ) -> bool:
-    """Open the sign-in page in the bot's profile and wait for a human to sign in.
+    """Open the sign-in page in the bot's profile and wait for a human.
 
-    Returns True once the profile is signed in (checked on the Meet join page),
-    False if time runs out. Nothing is automated: a person types the password
-    and passes any 2-step check, over VNC to the bot's virtual screen.
+    A person signs in (password and any 2-step check) in the window, over VNC
+    to the bot's virtual screen, then closes the window. Afterwards the profile
+    is checked on the Meet page. Returns True when it is signed in.
     """
     import asyncio
+    import subprocess
 
+    from playwright.async_api import async_playwright
+
+    profile = settings.bot_profiles_dir / account
+    profile.mkdir(parents=True, exist_ok=True)
+    async with async_playwright() as p:
+        executable = p.chromium.executable_path
+    process = subprocess.Popen(login_command(executable, profile, SIGN_IN_URLS[platform]))
+    try:
+        await asyncio.wait_for(asyncio.to_thread(process.wait), timeout=minutes * 60)
+    except TimeoutError:
+        process.terminate()
+        process.wait(timeout=10)
+    return await is_signed_in(settings, account, platform)
+
+
+async def is_signed_in(settings: Settings, account: str, platform: str) -> bool:
+    """Whether the stored profile is signed in (Meet only for now)."""
+    if platform != "google_meet":
+        return False
     from meetings.bot.adapters.meet import SELECTORS
 
     async with launch_page(settings, account) as page:
-        await page.goto(SIGN_IN_URLS[platform])
-        deadline = asyncio.get_running_loop().time() + minutes * 60
-        while asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(5)
-            if platform != "google_meet":
-                continue
-            cookies = await page.context.cookies("https://accounts.google.com")
-            if any(c["name"] in ("SID", "__Secure-1PSID") for c in cookies):
-                check = await page.context.new_page()
-                await check.goto("https://meet.google.com/", wait_until="domcontentloaded")
-                signed_out = await check.locator(SELECTORS["signed_out"]).first.is_visible()
-                await check.close()
-                if not signed_out:
-                    return True
-        return False
+        cookies = await page.context.cookies("https://accounts.google.com")
+        if not any(c["name"] in ("SID", "__Secure-1PSID") for c in cookies):
+            return False
+        await page.goto("https://meet.google.com/", wait_until="domcontentloaded")
+        return not await page.locator(SELECTORS["signed_out"]).first.is_visible()

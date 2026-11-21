@@ -222,7 +222,8 @@ def bot_login(
     """Sign the bot account in, by hand, in its persistent browser profile.
 
     In the bot container run with MEETINGS_VNC=1 and a VNC password, connect to
-    127.0.0.1:5900 and sign in. The session is kept in the bot-profiles volume.
+    127.0.0.1:5900, sign in in the browser window, then close the window. The
+    session is kept in the bot-profiles volume.
     """
     import asyncio
 
@@ -231,9 +232,12 @@ def bot_login(
 
     settings, policy = get_settings(), get_policy()
     account = policy.accounts.get(platform, "default")
-    typer.echo(f"Opening sign-in for profile {account!r}; waiting up to {minutes} min…")
+    typer.echo(
+        f"A browser window is open on the bot's screen (profile {account!r}). "
+        f"Sign in there, then close the window. Waiting up to {minutes} min…"
+    )
     ok = asyncio.run(interactive_login(settings, account, platform, minutes=minutes))
-    typer.echo("signed in" if ok else "not signed in (timed out)")
+    typer.echo("signed in" if ok else "not signed in: run bot-login again")
     raise typer.Exit(0 if ok else 1)
 
 

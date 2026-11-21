@@ -454,3 +454,12 @@ def test_meeting_to_named_transcript(msession, mpolicy, msettings, notes_backend
     assert names == {"Lab Notetaker (recording)": True, "Sara": False, "Ali": False}
     sidecar = msession.scalar(select(Capture)).sidecar
     assert sidecar["outcome"] == "captured" and sidecar["consent_method"] == "admitted"
+
+
+def test_login_window_is_a_plain_browser_on_the_bot_profile(tmp_path):
+    from meetings.bot.browser import login_command
+
+    cmd = login_command("/opt/chromium", tmp_path / "default", "https://accounts.google.com/")
+    assert cmd[0] == "/opt/chromium" and cmd[-1] == "https://accounts.google.com/"
+    assert f"--user-data-dir={tmp_path / 'default'}" in cmd
+    assert not any("automation" in arg or "remote-debugging" in arg for arg in cmd)
