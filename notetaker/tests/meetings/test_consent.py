@@ -157,24 +157,25 @@ def test_admission_itself_cannot_be_switched_off():
 
 
 # ------------------------------------------------------------- recording
-def test_stop_during_recording_discards_by_default(policy):
+def test_stop_keeps_what_was_recorded_by_default(policy):
+    """Decision 2026-11-21: a stop ends the recording but keeps the part before it."""
     m = recording_via_host(policy)
     actions = m.handle(Chat("Ali", "Stop recording please"), 100)
-    assert actions == [PostNotice("stopped"), StopRecording(keep=False), Leave("stopped by Ali")]
-    assert m.state == State.STOPPED_BY_ATTENDEE and m.keep_audio is False
+    assert actions == [PostNotice("stopped"), StopRecording(keep=True), Leave("stopped by Ali")]
+    assert m.state == State.STOPPED_BY_ATTENDEE and m.keep_audio is True
 
 
-def test_keep_until_stop_policy(policy):
-    policy.consent.on_stop = "keep_until_stop"
+def test_discard_on_stop_policy(policy):
+    policy.consent.on_stop = "discard"
     m = recording_via_host(policy)
-    assert StopRecording(keep=True) in m.handle(Chat("Ali", "توقف"), 100)
-    assert m.keep_audio is True
+    assert StopRecording(keep=False) in m.handle(Chat("Ali", "توقف"), 100)
+    assert m.keep_audio is False
 
 
 def test_removed_by_host_is_a_stop(policy):
     m = recording_via_host(policy)
     assert m.handle(Removed(), 100) == [
-        StopRecording(keep=False),
+        StopRecording(keep=True),
         Leave("removed from the meeting"),
     ]
     assert m.stopped_by == "the host (removed the notetaker)"

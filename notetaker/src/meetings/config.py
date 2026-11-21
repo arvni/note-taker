@@ -111,7 +111,9 @@ class ConsentPolicy(BaseModel):
     stop_words: list[str] = Field(
         default_factory=lambda: ["stop recording", "no", "توقف", "ضبط نکن", "أوقف"]
     )
-    on_stop: Literal["discard", "keep_until_stop"] = "discard"
+    # Decision 2026-11-21 (owner): a stop keeps what was recorded before it and
+    # still produces the transcript and notes; nothing after the stop is recorded.
+    on_stop: Literal["discard", "keep_until_stop"] = "keep_until_stop"
     renotice_on_join: bool = True
 
 
@@ -244,9 +246,9 @@ class MeetingsPolicy(BaseModel):
     )
     stopped_message: dict[str, str] = Field(
         default_factory=lambda: {
-            "en": "Recording stopped. Lab Notetaker is leaving.",
-            "fa": "ضبط متوقف شد.",
-            "ar": "تم إيقاف التسجيل.",
+            "en": "Recording stopped. Lab Notetaker is leaving; notes cover the call up to now.",
+            "fa": "ضبط متوقف شد. یادداشت‌ها تا همین لحظه تهیه می‌شود.",
+            "ar": "تم إيقاف التسجيل. ستشمل الملاحظات الاجتماع حتى الآن.",
         }
     )
     record_video: bool = False

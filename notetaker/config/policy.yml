@@ -17,7 +17,7 @@ meetings:
     # Quoted on purpose: unquoted YAML reads `no`/`yes` as booleans.
     allow_words: ["allow", "yes record", "اجازه", "موافقم", "موافق", "سماح"]
     stop_words: ["stop recording", "no", "توقف", "ضبط نکن", "أوقف"]
-    on_stop: discard                 # discard | keep_until_stop  (OPEN QUESTION 3b)
+    on_stop: keep_until_stop         # keep_until_stop (decided 2026-11-21) | discard
     renotice_on_join: true
   consent_message:
     en: "Lab Notetaker would like to record and transcribe this meeting. Reply 'allow' to start. Type 'stop recording' or remove me at any time to stop."

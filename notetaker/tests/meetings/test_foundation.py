@@ -64,7 +64,7 @@ def test_policy_file_meetings_section_loads_and_matches_spec():
     assert policy.platforms == ["google_meet", "teams"]
     assert policy.asr.provider == "elevenlabs_scribe"
     assert policy.consent.require_admission is True
-    assert policy.consent.on_stop == "discard"
+    assert policy.consent.on_stop == "keep_until_stop"
     assert policy.chunking.target_seconds == 300
     assert policy.chunking.overlap_seconds == 10
     assert policy.arabic.primary_dialects == ["ar-OM", "ar-AE", "ar-SA", "ar-QA"]

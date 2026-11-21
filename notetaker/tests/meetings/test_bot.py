@@ -202,8 +202,7 @@ def test_auto_admitted_waits_for_allow(tmp_path):
     assert page["sent"][0] == "Reply allow to start."
     assert result.consent_method == "chat_allow"
     assert result.outcome == "stopped_by_attendee" and result.stopped_by == "Ali"
-    assert result.audio_path is None  # on_stop: discard
-    assert not (tmp_path / "bot" / "capture.flac").exists()
+    assert result.audio_path == tmp_path / "bot" / "capture.flac"  # kept up to the stop
     assert "Recording stopped" in page["sent"][-1]
 
 
@@ -256,7 +255,20 @@ def test_removed_while_recording(tmp_path):
     result, _, _ = run_scenario(
         tmp_path, "lobby", [(1, "fake.admit(); fake.join('Sara')"), (4, "fake.remove()")]
     )
+    assert result.outcome == "stopped_by_attendee" and result.audio_path is not None
+
+
+def test_stop_with_discard_policy_deletes_audio(tmp_path):
+    policy = fast_policy()
+    policy.consent.on_stop = "discard"
+    result, _, _ = run_scenario(
+        tmp_path,
+        "lobby",
+        [(1, "fake.admit(); fake.join('Sara')"), (4, "fake.say('Sara', 'stop recording')")],
+        policy,
+    )
     assert result.outcome == "stopped_by_attendee" and result.audio_path is None
+    assert not (tmp_path / "bot" / "capture.flac").exists()
 
 
 def test_alone_leaves_and_keeps(tmp_path):
