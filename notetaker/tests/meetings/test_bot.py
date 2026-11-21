@@ -574,3 +574,38 @@ def test_chat_read_like_real_meet_pending_copy_and_pin_icon():
         ("allow", False),  # not "allow keep"
     ]
     assert saved[0].id != pending[0].id
+
+
+def test_real_meet_tiles_names_speakers_sender_and_devices_off():
+    """Mirrors the real Meet page (2026-11-21): names from the tile tooltip, the
+    bot's own tile (shown under its Google account name) left out, speaking
+    from the indicator class, chat sender from the group header, and the
+    in-call camera/mic switched off even though the pre-join click was missed."""
+    from meetings.bot.adapters.meet import MeetAdapter
+
+    async def main():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(f"{FAKE}?mode=auto")
+            await page.evaluate("fake.state('call'); fake.join('Sara'); fake.join('علی رضایی')")
+            adapter = MeetAdapter()
+            adapter.display_name = "Lab Notetaker (recording)"  # not the account name
+            await page.evaluate("fake.speaking(['علی رضایی'])")
+            roster, speakers = await adapter.roster(page), await adapter.active_speakers(page)
+            await page.evaluate("fake.speaking([])")
+            quiet = await adapter.active_speakers(page)
+            await page.evaluate("fake.say('Sara', 'stop recording')")
+            authors = [m.author for m in await adapter.chat_messages(page)]
+            await adapter.keep_devices_off(page)
+            off = await page.evaluate("[!!window.callCamOff, !!window.callMicOff]")
+            await browser.close()
+            return roster, speakers, quiet, authors, off
+
+    roster, speakers, quiet, authors, off = asyncio.run(main())
+    assert roster == ["Sara", "علی رضایی"]
+    assert speakers == ["علی رضایی"] and quiet == []
+    assert authors == ["Sara"]
+    assert off == [True, True]

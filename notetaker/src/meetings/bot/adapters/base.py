@@ -37,6 +37,9 @@ class MeetingAdapter(Protocol):
 
     async def admission(self, page) -> JoinStatus: ...
 
+    async def keep_devices_off(self, page) -> None:
+        """Camera and microphone off while in the call (called every sample)."""
+
     async def post_chat(self, page, text: str) -> None: ...
 
     async def chat_messages(self, page) -> list[ChatMessage]: ...

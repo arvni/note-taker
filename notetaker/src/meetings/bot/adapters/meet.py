@@ -49,10 +49,15 @@ SELECTORS: dict[str, str] = {
     "chat_message": "[data-message-id]",  # carries the message id
     "chat_sender": "[data-sender-name]",  # ancestor group; attribute holds the sender
     "chat_text": "[data-message-text]",
-    # tiles: one per participant, name inside, speaking indicator when talking
+    # tiles (real Meet, 2026-11-21): one per participant; the name is the text a
+    # tooltip repeats from a visible span (read in _JS_TILES); the speaking
+    # indicator gets the class sxlEM while the person talks; only the bot's own
+    # tile has a "Backgrounds and effects" button. Meet's class names change
+    # over time: when names or speakers stop showing up, re-check these against
+    # a page snapshot (MEETINGS_BOT_DUMP_DOM) and override them in policy.
     "tile": "[data-participant-id]",
-    "tile_name": "[data-self-name], [data-tile-name]",
-    "tile_speaking": "[data-speaking='true']",
+    "tile_speaking": '[jsname="QgSmzd"].sxlEM',
+    "tile_self": '[aria-label="Backgrounds and effects"]',
 }
 
 
@@ -63,17 +68,41 @@ def _norm(text: str) -> str:
 SELF_AUTHORS = {"you"}  # Meet labels the bot's own chat messages "You"
 
 _JS_TILES = """
-([tileSel, nameSel, speakingSel]) => [...document.querySelectorAll(tileSel)].map(t => {
-  const n = t.querySelector(nameSel);
-  const name = n ? (n.getAttribute('data-self-name') || n.getAttribute('data-tile-name')
-                    || n.textContent || '').trim() : '';
-  return {name, speaking: !!t.querySelector(speakingSel) || t.matches(speakingSel),
-          self: t.hasAttribute('data-self')};
+([tileSel, speakingSel, selfSel]) => [...document.querySelectorAll(tileSel)].map(t => {
+  // The name: a tooltip whose text is also shown in a span next to it, in a
+  // wrapper without a button (button tooltips are labels like "Pin").
+  let name = '';
+  for (const tip of t.querySelectorAll('[role="tooltip"]')) {
+    const wrap = tip.parentElement;
+    const label = (tip.textContent || '').trim();
+    if (!wrap || !label || wrap.querySelector('button, [role="button"]')) continue;
+    const shown = [...wrap.querySelectorAll('span')].some(
+      s => !tip.contains(s) && (s.textContent || '').trim() === label);
+    if (shown) { name = label; break; }
+  }
+  return {name, speaking: !!t.querySelector(speakingSel), self: !!t.querySelector(selfSel)};
 })
 """
 
 _JS_CHAT = """
 ([msgSel, senderSel, textSel]) => {
+  // Sender: Meet heads each group of messages with the sender's name followed
+  // by the time ("Arvin Izadi" "11:13 AM"); the bot's own groups have no name.
+  // The nearest ancestor holding such a time element is the message's group.
+  const TIME = /^\\d{1,2}:\\d{2}(\\s*[AP]M)?$/i;
+  const senderOf = (m, senderSel) => {
+    const g = m.closest(senderSel);
+    if (g) return g.getAttribute('data-sender-name') || '';
+    for (let a = m.parentElement, i = 0; a && i < 8; a = a.parentElement, i++) {
+      const time = [...a.querySelectorAll('div, span')].find(
+        e => !m.contains(e) && !e.children.length && TIME.test((e.textContent || '').trim()));
+      if (time) {
+        const prev = time.previousElementSibling;
+        return prev ? (prev.textContent || '').trim() : '';
+      }
+    }
+    return '';
+  };
   // One row per message id. Real Meet puts the id on the text AND on the pin
   // button (icon font text "keep"): icons and buttons are dropped, copies merged.
   const rows = new Map();
@@ -83,8 +112,7 @@ _JS_CHAT = """
     const c = (m.querySelector(textSel) || m).cloneNode(true);
     c.querySelectorAll('i, button, [role="button"], [aria-hidden="true"]').forEach(e => e.remove());
     const text = (c.textContent || '').trim();
-    const g = m.closest(senderSel);
-    const author = g ? (g.getAttribute('data-sender-name') || '') : '';
+    const author = senderOf(m, senderSel);
     const pending = m.getAttribute('data-pending') === 'true';
     const prev = rows.get(id) || {id, author: '', text: '', pending: false};
     rows.set(id, {
@@ -222,11 +250,24 @@ class MeetAdapter:
 
     async def _tiles(self, page) -> list[dict]:
         return await page.evaluate(
-            _JS_TILES, [self.sel["tile"], self.sel["tile_name"], self.sel["tile_speaking"]]
+            _JS_TILES, [self.sel["tile"], self.sel["tile_speaking"], self.sel["tile_self"]]
         )
 
     def _is_self(self, tile: dict) -> bool:
+        # Signed in, Meet shows the Google account's name, not display_name.
         return tile.get("self") or tile.get("name") in (self.display_name, "You")
+
+    async def keep_devices_off(self, page) -> None:
+        """Camera and microphone off, also in the call: the pre-join click does
+        not always hold (first real call kept a test-pattern camera on)."""
+        for key in ("cam_on", "mic_on"):
+            toggle = self._loc(page, key)
+            try:
+                if await toggle.is_visible():
+                    await toggle.click(timeout=2_000)
+                    logger.info("turned off %s in the call", key.removesuffix("_on"))
+            except Exception as exc:  # retried on the next sample
+                logger.debug("could not turn off %s: %s", key, exc)
 
     async def roster(self, page) -> list[str]:
         return sorted(

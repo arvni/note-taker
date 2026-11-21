@@ -19,6 +19,8 @@
 <div id="call" hidden>
   <div role="button" aria-label="Leave call" onclick="fake.state('ended'); window.left=true">leave</div>
   <div role="button" aria-label="Chat with everyone" onclick="document.getElementById('chat').hidden=false">chat</div>
+  <button id="callmic" aria-label="Turn off microphone" onclick="this.setAttribute('aria-label','Turn on microphone'); window.callMicOff=true">mic</button>
+  <button id="callcam" aria-label="Turn off camera" onclick="this.setAttribute('aria-label','Turn on camera'); window.callCamOff=true">cam</button>
   <div id="tiles"></div>
   <div id="chat" role="region" hidden>
     <div id="msgs"></div>
@@ -38,30 +40,41 @@ const fake = window.fake = {
   },
   admit() { fake.state('call'); }, deny() { fake.state('denied'); },
   remove() { fake.state('removed'); }, end() { fake.state('ended'); },
-  join(name) {
+  // Tiles as real Meet renders them (2026-11-21): the name is shown in a span
+  // and repeated in a tooltip; a speaking indicator ([jsname=QgSmzd]) gets the
+  // class sxlEM while the person talks; only the bot's own tile has a
+  // "Backgrounds and effects" button (its tooltip must never read as a name).
+  join(name, self = false) {
     const t = document.createElement('div');
-    t.setAttribute('data-participant-id', 'p' + (++n));
-    t.innerHTML = '<span data-self-name="' + name + '"></span>';
+    t.setAttribute('data-participant-id', 'spaces/x/devices/' + (++n));
+    const own = self ? '<span data-is-tooltip-wrapper="true"><button aria-label="Backgrounds and effects"><i>visual_effects</i></button>'
+      + '<div role="tooltip" aria-hidden="true">Backgrounds and effects</div></span>' : '';
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    t.innerHTML = own + '<span data-is-tooltip-wrapper="true"><span><div><div><span>' + esc(name)
+      + '</span></div></div></span><div role="tooltip" aria-hidden="true">' + esc(name) + '</div></span>'
+      + '<i aria-hidden="true">devices</i><div jsname="QgSmzd" class="DYfzY cYKTje gjg47c"></div>';
     t.dataset.name = name;
     document.getElementById('tiles').appendChild(t);
   },
   leaveCall(name) { document.querySelector('[data-name="' + name + '"]')?.remove(); },
   speaking(names) {
     for (const t of document.querySelectorAll('[data-participant-id]')) {
-      t.querySelector('.ring')?.remove();
-      if (names.includes(t.dataset.name)) {
-        const r = document.createElement('i'); r.className = 'ring'; r.setAttribute('data-speaking', 'true');
-        t.appendChild(r);
-      }
+      t.querySelector('[jsname="QgSmzd"]').className =
+        names.includes(t.dataset.name) ? 'DYfzY cYKTje Oaajhc sxlEM' : 'DYfzY cYKTje gjg47c';
     }
   },
   // Mirrors real Meet (2026-11-21): a message's id is on its text element AND on
   // its pin button, whose icon font renders the word "keep"; a message the bot
   // sends first shows as data-pending with a temporary id, then is replaced by
   // the saved copy (no sender name on either).
+  // Chat groups as real Meet renders them: a header with the sender's name and
+  // the time (no name on the bot's own messages), then the message rows.
   say(author, text, opts = {}) {
     const g = document.createElement('div');
-    if (author) g.setAttribute('data-sender-name', author);
+    const head = document.createElement('div');
+    if (author) { const a = document.createElement('div'); a.textContent = author; head.appendChild(a); }
+    const time = document.createElement('div'); time.textContent = '11:13\u202fAM'; head.appendChild(time);
+    g.appendChild(head);
     const id = opts.id || 'spaces/x/messages/' + (++n);
     const m = document.createElement('div');
     m.setAttribute('data-message-id', id);
@@ -108,7 +121,7 @@ if (mode === 'broken') { /* never shows a join button */ }
 else {
   if (mode === 'signed_out') document.getElementById('signin').hidden = false;
   document.getElementById(mode === 'auto' ? 'join' : 'ask').hidden = false;
-  fake.join('You'); document.querySelector('[data-name="You"]').setAttribute('data-self', '');
+  fake.join('Lab Notetaker', true);  // the bot's own tile, under its Google account name
 }
 </script>
 </body></html>

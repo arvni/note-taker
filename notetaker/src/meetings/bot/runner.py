@@ -187,6 +187,7 @@ async def run_bot(
                     elif ended == "ended":
                         events.append(MeetingEnded())
                     else:
+                        await adapter.keep_devices_off(page)
                         messages = await adapter.chat_messages(page)
                         if dump_dir:
                             await snapshot()
