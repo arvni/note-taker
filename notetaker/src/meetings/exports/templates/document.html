@@ -6,7 +6,7 @@
 <style>
   /* Isolation uses U+2068…U+2069 in the text: WeasyPrint ignores unicode-bidi. */
   @page { size: A4; margin: 18mm 16mm 20mm;
-          @bottom-center { content: "{{ bundle.consent_line | replace('"', "'") }}"; font-size: 7.5pt; color: #666; } }
+          @bottom-center { content: {{ bundle.consent_line | css_string }}; font-size: 7.5pt; color: #666; } }
   body { font-family: "Noto Sans", "Vazirmatn", "Noto Naskh Arabic", sans-serif; font-size: 10pt; color: #1b1b1b; line-height: 1.55; }
   [lang="fa"] { font-family: "Vazirmatn", "Noto Sans", sans-serif; }
   [lang="ar"] { font-family: "Noto Naskh Arabic", "Noto Sans", sans-serif; }

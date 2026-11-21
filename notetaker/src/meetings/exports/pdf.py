@@ -12,6 +12,7 @@ import unicodedata
 from functools import lru_cache
 
 from jinja2 import Environment, PackageLoader, select_autoescape
+from markupsafe import Markup
 
 from meetings.exports.bundle import ExportBundle, clock
 from meetings.exports.docx_export import _PALETTE, labels
@@ -39,12 +40,26 @@ class PdfUnavailable(RuntimeError):
     """WeasyPrint or its system libraries are not installed."""
 
 
+def css_string(text: str) -> Markup:
+    """Text for a CSS string (``content: "…"``), safe inside <style>.
+
+    HTML escaping is wrong there (CSS shows "&#39;" literally), so every
+    character that is not a letter, digit or space becomes a CSS escape;
+    names can hold anything, including "</style>".
+    """
+    # CSS swallows one space after an escape: add one so real spaces survive.
+    out = "".join(c if c.isalnum() or c == " " else f"\\{ord(c):06x} " for c in text)
+    return Markup(f'"{out}"')
+
+
 @lru_cache(maxsize=1)
 def _env() -> Environment:
-    return Environment(
+    env = Environment(
         loader=PackageLoader("meetings.exports", "templates"),
         autoescape=select_autoescape(["html"]),
     )
+    env.filters["css_string"] = css_string
+    return env
 
 
 def render_html(bundle: ExportBundle, kind: str) -> str:

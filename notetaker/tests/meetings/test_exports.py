@@ -223,3 +223,11 @@ def test_direction_from_first_strong_character():
     assert pdf.direction("جلسه هفتگی / Lab weekly") == "rtl"
     assert pdf.direction("[12] Lab جلسه") == "ltr"
     assert pdf.direction("123 ") == "ltr"
+
+
+def test_pdf_footer_text_is_css_escaped_not_html_escaped():
+    from meetings.exports.pdf import css_string
+
+    assert css_string("replied 'allow'") == '"replied \\000027 allow\\000027 "'
+    hostile = css_string('Eve</style><script>x"')
+    assert "<" not in hostile and '"' not in hostile[1:-1]
