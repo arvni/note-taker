@@ -11,7 +11,8 @@
   <button id="ask" hidden onclick="fake.state('lobby')">Ask to join</button>
   <button id="join" hidden onclick="fake.state('call')">Join now</button>
 </div>
-<div id="lobby" hidden>Asking to be let in…</div>
+<div id="lobby" hidden>Please wait until a meeting host brings you into the call
+  <div role="button" aria-label="Leave call" onclick="fake.state('ended'); window.left=true">leave</div></div>
 <div id="denied" hidden>Someone in the call denied your request to join</div>
 <div id="removed" hidden>You've been removed from the meeting</div>
 <div id="ended" hidden>The call has ended</div>

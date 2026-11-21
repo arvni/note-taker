@@ -32,7 +32,10 @@ SELECTORS: dict[str, str] = {
     "ask_to_join": 'button:has-text("Ask to join")',
     "join_now": 'button:has-text("Join now")',
     # waiting / outcome
-    "lobby": "text=/Asking to be let in|Waiting for (someone|the host) to let you in/i",
+    # Meet's waiting room also shows a "Leave call" button, so "in call" is only
+    # ever decided together with the absence of this text (seen on real Meet).
+    "lobby": "text=/Asking to be let in|Waiting for (someone|the host) to let you in"
+    "|Please wait until a meeting host brings you into the call/i",
     "denied": "text=/denied your request|You can.t join this (call|video call)|No one responded/i",
     "in_call": '[role="button"][aria-label="Leave call"]',
     "removed": "text=/You.ve been removed from the meeting|removed you from the meeting/i",
@@ -92,9 +95,13 @@ class MeetAdapter:
 
     async def _visible(self, page, key: str) -> bool:
         try:
-            return await page.locator(self.sel[key]).first.is_visible()
+            return await self._loc(page, key).is_visible()
         except Exception:  # detached page, navigation in progress
             return False
+
+    def _loc(self, page, key: str):
+        """The first *visible* match: Meet keeps hidden copies of some controls."""
+        return page.locator(self.sel[key]).filter(visible=True).first
 
     async def open(self, page, url: str, display_name: str) -> JoinStatus:
         self.display_name = display_name
@@ -111,10 +118,10 @@ class MeetAdapter:
             raise BotSignedOut("the Google profile is signed out; sign the bot account in again")
         # Microphone and camera off before entering; they stay off.
         for key in ("mic_on", "cam_on"):
-            toggle = page.locator(self.sel[key]).first
+            toggle = self._loc(page, key)
             if await toggle.is_visible():
                 await toggle.click()
-        name = page.locator(self.sel["name_input"]).first
+        name = self._loc(page, "name_input")
         if await name.is_visible():
             await name.fill(display_name)
         if await ask.first.is_visible():
@@ -122,31 +129,35 @@ class MeetAdapter:
             return "lobby"
         # "Join now" without asking: nobody admitted us. Gate 2 applies.
         await join.first.click()
-        await page.locator(self.sel["in_call"]).first.wait_for(state="visible", timeout=30_000)
-        return "in_call"
+        await self._loc(page, "in_call").wait_for(state="visible", timeout=30_000)
+        return "in_call" if await self._in_call(page) else "lobby"
+
+    async def _in_call(self, page) -> bool:
+        """Admitted: the call controls are up AND the waiting-room text is gone."""
+        return await self._visible(page, "in_call") and not await self._visible(page, "lobby")
 
     async def admission(self, page) -> JoinStatus:
-        if await self._visible(page, "in_call"):
-            return "in_call"
         if await self._visible(page, "denied"):
             return "denied"
+        if await self._in_call(page):
+            return "in_call"
         return "lobby"
 
     async def _open_chat(self, page) -> None:
         if await self._visible(page, "chat_input"):
             return
-        button = page.locator(self.sel["chat_open"]).first
+        button = self._loc(page, "chat_open")
         if await button.is_visible():
             await button.click()
-            await page.locator(self.sel["chat_input"]).first.wait_for(
+            await self._loc(page, "chat_input").wait_for(
                 state="visible", timeout=10_000
             )
 
     async def post_chat(self, page, text: str) -> None:
         await self._open_chat(page)
-        box = page.locator(self.sel["chat_input"]).first
+        box = self._loc(page, "chat_input")
         await box.fill(text)
-        send = page.locator(self.sel["chat_send"]).first
+        send = self._loc(page, "chat_send")
         if await send.is_visible() and await send.is_enabled():
             await send.click()
         else:
@@ -196,7 +207,7 @@ class MeetAdapter:
         return None
 
     async def leave(self, page) -> None:
-        button = page.locator(self.sel["leave"]).first
+        button = self._loc(page, "leave")
         try:
             if await button.is_visible():
                 await button.click()

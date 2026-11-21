@@ -463,3 +463,27 @@ def test_login_window_is_a_plain_browser_on_the_bot_profile(tmp_path):
     assert cmd[0] == "/opt/chromium" and cmd[-1] == "https://accounts.google.com/"
     assert f"--user-data-dir={tmp_path / 'default'}" in cmd
     assert not any("automation" in arg or "remote-debugging" in arg for arg in cmd)
+
+
+def test_waiting_room_with_leave_button_is_not_admission():
+    """Real Meet (2026-11-21): the waiting room shows "Leave call" too. Seeing it
+    must not count as being let in, or recording would start in the lobby."""
+    from meetings.bot.adapters.meet import MeetAdapter
+
+    async def main():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(f"{FAKE}?mode=lobby")
+            adapter = MeetAdapter()
+            await page.evaluate("fake.state('lobby')")
+            assert await page.locator('[aria-label="Leave call"]').first.is_visible()
+            waiting = await adapter.admission(page)
+            await page.evaluate("fake.admit()")
+            admitted = await adapter.admission(page)
+            await browser.close()
+            return waiting, admitted
+
+    assert asyncio.run(main()) == ("lobby", "in_call")
