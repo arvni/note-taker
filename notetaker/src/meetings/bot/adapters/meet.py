@@ -27,8 +27,8 @@ SELECTORS: dict[str, str] = {
     # pre-join screen
     "signed_out": 'a:has-text("Sign in"), button:has-text("Sign in")',
     "name_input": 'input[aria-label="Your name"]',
-    "mic_on": '[role="button"][aria-label^="Turn off microphone"]',
-    "cam_on": '[role="button"][aria-label^="Turn off camera"]',
+    "mic_on": ':is(button, [role="button"])[aria-label^="Turn off microphone"]',
+    "cam_on": ':is(button, [role="button"])[aria-label^="Turn off camera"]',
     "ask_to_join": 'button:has-text("Ask to join")',
     "join_now": 'button:has-text("Join now")',
     # waiting / outcome
@@ -54,6 +54,11 @@ SELECTORS: dict[str, str] = {
     "tile_name": "[data-self-name], [data-tile-name]",
     "tile_speaking": "[data-speaking='true']",
 }
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
 
 SELF_AUTHORS = {"you"}  # Meet labels the bot's own chat messages "You"
 
@@ -84,6 +89,7 @@ class MeetAdapter:
     def __init__(self, selectors: dict[str, str] | None = None) -> None:
         self.sel = {**SELECTORS, **(selectors or {})}
         self.display_name = ""
+        self._posted: set[str] = set()  # what the bot itself wrote in the chat
 
     def matches(self, url: str) -> bool:
         parts = urlsplit(url)
@@ -151,7 +157,24 @@ class MeetAdapter:
             await button.click()
             await self._loc(page, "chat_input").wait_for(state="visible", timeout=10_000)
 
+    def _own_text(self, text: str) -> bool:
+        """Whether a chat message is the bot's own notice (or one of its lines).
+
+        Real Meet does not reliably label the sender, and the bot's notice says
+        "type 'stop recording'": read back as someone else's message it would
+        stop the recording it just started (seen on the first real call).
+        """
+        lines = [_norm(line) for line in text.splitlines() if line.strip()]
+        if not lines:
+            return False
+        return _norm(text) in self._posted or all(x in self._posted for x in lines)
+
+    def remember_posted(self, text: str) -> None:
+        self._posted.add(_norm(text))
+        self._posted.update(_norm(line) for line in text.splitlines() if line.strip())
+
     async def post_chat(self, page, text: str) -> None:
+        self.remember_posted(text)  # before sending: it may be read back at once
         await self._open_chat(page)
         box = self._loc(page, "chat_input")
         await box.fill(text)
@@ -171,8 +194,13 @@ class MeetAdapter:
             if not row.get("id"):
                 continue
             author = (row.get("author") or "").strip()
-            mine = author.casefold() in SELF_AUTHORS or author == self.display_name
-            out.append(ChatMessage(row["id"], author, row.get("text", ""), mine))
+            text = row.get("text", "")
+            mine = (
+                author.casefold() in SELF_AUTHORS
+                or author == self.display_name
+                or self._own_text(text)
+            )
+            out.append(ChatMessage(row["id"], author, text, mine))
         return out
 
     async def _tiles(self, page) -> list[dict]:

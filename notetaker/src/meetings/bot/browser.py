@@ -23,6 +23,7 @@ def chromium_args(silence_wav: Path | None) -> list[str]:
         "--disable-features=Translate,MediaRouter",
         "--no-first-run",
         "--no-default-browser-check",
+        "--hide-crash-restore-bubble",  # no "Restore pages?" after a killed run
     ]
     if silence_wav is not None:
         args.append(f"--use-file-for-fake-audio-capture={silence_wav}")

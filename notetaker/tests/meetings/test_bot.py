@@ -497,3 +497,29 @@ def test_stale_chromium_lock_is_cleared(tmp_path):
     (tmp_path / "Cookies").write_text("keep")
     clear_stale_locks(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["Cookies"]
+
+
+def test_bot_ignores_its_own_notice_whoever_meet_says_sent_it():
+    """First real call: the notice ("type 'stop recording'") came back with no
+    sender name and stopped the recording. Own text is recognised by content."""
+    from meetings.bot.adapters.meet import MeetAdapter
+
+    adapter = MeetAdapter()
+    notice = "Lab Notetaker is recording. Type 'stop recording' to stop.\nبرای توقف «توقف» بنویسید."
+
+    class Page:
+        async def evaluate(self, *_):
+            return [
+                {"id": "1", "author": "", "text": notice},
+                # one line of it on its own, spacing changed
+                {"id": "2", "author": "", "text": "برای  توقف «توقف» بنویسید."},
+                {"id": "3", "author": "Sara", "text": "stop recording"},
+            ]
+
+    async def no_chat(page):
+        return None
+
+    adapter._open_chat = no_chat
+    adapter.remember_posted(notice)
+    mine = [m.from_bot for m in asyncio.run(adapter.chat_messages(Page()))]
+    assert mine == [True, True, False]

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
@@ -107,6 +108,10 @@ async def run_bot(
     result = BotResult(url=url, platform=adapter.platform, outcome="failed", reason="")
     t0: float | None = None  # monotonic time audio started
     seen: set[str] | None = None  # chat ids already handled
+    # Diagnostics for adapting selectors to a platform's real page: snapshots of
+    # the page 20 s and 60 s into the recording. Off unless explicitly enabled;
+    # the files hold names and chat text, so only for test meetings.
+    dom_dumps = [20, 60] if os.environ.get("MEETINGS_BOT_DUMP_DOM") == "1" else []
     known: set[str] = set()  # roster names already seen
     recording = False
     errors = 0
@@ -186,6 +191,9 @@ async def run_bot(
                             timeline.sample_speakers(
                                 rel_ms(), set(await adapter.active_speakers(page))
                             )
+                            if dom_dumps and rel_ms() >= dom_dumps[0] * 1000:
+                                snapshot = out_dir / f"dom-{dom_dumps.pop(0)}s.html"
+                                snapshot.write_text(await page.content(), encoding="utf-8")
                 errors = 0
             except BotSignedOut:
                 raise
