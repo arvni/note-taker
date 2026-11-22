@@ -61,7 +61,7 @@ def test_only_delivery_can_send():
 
 def test_policy_file_meetings_section_loads_and_matches_spec():
     policy = MeetingsPolicy.load(POLICY_FILE)
-    assert policy.platforms == ["google_meet", "teams"]
+    assert policy.platforms == ["google_meet", "teams", "zoom"]
     assert policy.asr.provider == "elevenlabs_scribe"
     assert policy.consent.require_admission is True
     assert policy.consent.on_stop == "keep_until_stop"

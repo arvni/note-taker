@@ -1,9 +1,11 @@
 # Meeting notetaker policy (notetaker/config/policy.yml). Moved from AGent;
 meetings:
-  platforms: [google_meet, teams]    # add zoom in Stage 2 if needed
-  accounts:                          # signed-in bot identities (credentials in .env)
-    google_meet: notetaker@example-lab.com
-    teams: notetaker@example-lab.com
+  # Which links the bot joins. fathom's NOTETAKER_PROVIDERS decides which
+  # calendar meetings are sent at all (google_meet, microsoft_teams, zoom).
+  platforms: [google_meet, teams, zoom]
+  accounts:                          # browser profile per platform (bot-profiles volume)
+    google_meet: notetaker@example-lab.com   # signed in (meetings bot-login)
+    # Teams and Zoom join as guests under bot_display_name: no account needed.
   calendars: [google, microsoft]     # read-only pollers
   auto_join: invited_only            # invited_only | all_internal_meetings | manual
   bot_display_name: "Lab Notetaker (recording)"

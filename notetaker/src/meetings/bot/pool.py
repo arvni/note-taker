@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from common.timeutil import utcnow
+from meetings.bot.adapters import needs_account
 from meetings.config import MeetingsPolicy, Settings
 from meetings.models import Meeting
 from meetings.publish import retry_notifications
@@ -156,12 +157,18 @@ class BotPool:
             logger.info("slot %d: bot for %s finished (exit %s)", slot, entry.uid, code)
 
     def _prepare_profile(self, meeting: Meeting, slot: int) -> Path | None:
-        """A fresh copy of the signed-in profile for this slot; None if never signed in."""
+        """A fresh copy of the signed-in profile for this slot; None if never signed in.
+
+        Teams and Zoom join as guests: an empty profile when none was signed in."""
         account = self.policy.accounts.get(meeting.platform, "default")
         base = self.settings.bot_profiles_dir / account
-        if not base.is_dir():
-            return None
         slot_root = self.settings.bot_profiles_dir / ".slots" / str(slot)
+        if not base.is_dir():
+            if needs_account(meeting.platform):
+                return None
+            shutil.rmtree(slot_root, ignore_errors=True)
+            (slot_root / account).mkdir(parents=True)
+            return slot_root
         shutil.rmtree(slot_root, ignore_errors=True)
         shutil.copytree(base, slot_root / account, ignore=_PROFILE_SKIP, symlinks=True)
         return slot_root

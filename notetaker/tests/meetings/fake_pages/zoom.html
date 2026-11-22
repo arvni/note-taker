@@ -1,0 +1,100 @@
+<!doctype html>
+<!-- A stand-in for the Zoom web client (guest join): the DOM states the adapter
+     relies on. Same window.fake API as meet.html.
+     ?mode=lobby|auto|signin|nopwd -->
+<html><head><meta charset="utf-8"><title>Fake Zoom</title></head>
+<body>
+<button id="onetrust-accept-btn-handler" onclick="this.remove(); window.cookies=true">Accept Cookies</button>
+<div id="signin" hidden>This meeting is for authorized attendees only</div>
+<div id="prejoin" hidden>
+  <input id="input-for-name" placeholder="Your Name">
+  <input id="input-for-pwd" hidden>
+  <button id="preview-audio-control-button" aria-label="Mute"
+          onclick="this.setAttribute('aria-label','Unmute'); window.micOff=true">mic</button>
+  <button id="preview-video-control-button" aria-label="Stop Video"
+          onclick="this.setAttribute('aria-label','Start Video'); window.camOff=true">cam</button>
+  <button class="preview-join-button" onclick="fake.joinClicked()">Join</button>
+</div>
+<div id="lobby" hidden>Please wait, the meeting host will let you in soon.</div>
+<div id="denied" hidden>The host has not admitted you to this meeting</div>
+<div id="removed" hidden>You have been removed from this meeting by the host</div>
+<div id="ended" hidden>This meeting has been ended by host</div>
+<div id="call" hidden>
+  <button class="join-audio-by-voip__join-btn" onclick="this.remove(); window.audioJoined=true">Join Audio by Computer</button>
+  <button class="footer__leave-btn" aria-label="Leave" onclick="document.getElementById('confirm').hidden=false">Leave</button>
+  <div id="confirm" hidden><button class="leave-meeting-options__btn" onclick="fake.state('ended'); window.left=true">Leave Meeting</button></div>
+  <button aria-label="open the chat panel" onclick="document.getElementById('chat').hidden=false">Chat</button>
+  <button aria-label="unmute my microphone">mic</button>
+  <button aria-label="start my video">cam</button>
+  <div id="tiles"></div>
+  <div id="chat" hidden>
+    <div id="msgs"></div>
+    <div class="chat-rtf-box__editor-outer"><div contenteditable="true"
+      onkeydown="if (event.key === 'Enter') { event.preventDefault(); fake.sendOwn(); }"></div></div>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || 'lobby';
+let n = 0;
+window.sentByBot = [];
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const fake = window.fake = {
+  state(s) {
+    for (const id of ['signin', 'prejoin', 'lobby', 'denied', 'removed', 'ended', 'call'])
+      document.getElementById(id).hidden = id !== s;
+  },
+  joinClicked() { window.joinedAs = document.getElementById('input-for-name').value;
+                  fake.state(mode === 'auto' ? 'call' : 'lobby'); },
+  admit() { fake.state('call'); }, deny() { fake.state('denied'); },
+  remove() { fake.state('removed'); }, end() { fake.state('ended'); },
+  // Video frames with a name footer; the speaking frame gets the --active class.
+  join(name, self = false) {
+    const t = document.createElement('div');
+    t.className = 'gallery-video-container__video-frame';
+    t.innerHTML = '<div class="video-avatar__avatar-footer"><span>' + esc(name) + '</span></div>';
+    if (self) t.setAttribute('data-is-self', 'true');
+    t.dataset.name = name;
+    document.getElementById('tiles').appendChild(t);
+  },
+  leaveCall(name) { document.querySelector('[data-name="' + name + '"]')?.remove(); },
+  speaking(names) {
+    for (const t of document.querySelectorAll('.gallery-video-container__video-frame'))
+      t.classList.toggle('gallery-video-container__video-frame--active', names.includes(t.dataset.name));
+  },
+  // Chat: sender name on the first message of a run; own messages say "Me".
+  say(author, text, opts = {}) {
+    const msgs = document.getElementById('msgs');
+    const last = msgs.lastElementChild;
+    let group = last && last.dataset.author === author ? last : null;
+    if (!group) {
+      group = document.createElement('div');
+      group.className = 'chat-item-container';
+      group.dataset.author = author;
+      msgs.appendChild(group);
+    }
+    const m = document.createElement('div');
+    m.className = 'new-chat-message__container';
+    m.id = opts.id || 'chat-msg-' + (++n);
+    const head = !group.children.length ? '<div class="chat-item__sender">' + esc(author || 'Me') + '</div>' : '';
+    m.innerHTML = head + '<div class="new-chat-message__text-content">' + esc(text) + '</div>';
+    group.appendChild(m);
+    return m;
+  },
+  sendOwn() {
+    const box = document.querySelector('.chat-rtf-box__editor-outer [contenteditable]');
+    const text = box.innerText.trim();
+    if (!text) return;
+    window.sentByBot.push(text);
+    fake.say('', text);
+    box.innerHTML = '';
+  },
+};
+if (mode === 'signin') fake.state('signin');
+else {
+  fake.state('prejoin');
+  if (mode === 'nopwd') document.getElementById('input-for-pwd').hidden = false;
+}
+fake.join('Lab Notetaker (recording)', true);
+</script>
+</body></html>

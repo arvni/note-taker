@@ -233,7 +233,7 @@ class BotPolicy(BaseModel):
 
 
 class MeetingsPolicy(BaseModel):
-    platforms: list[Platform] = Field(default_factory=lambda: ["google_meet", "teams"])
+    platforms: list[Platform] = Field(default_factory=lambda: ["google_meet", "teams", "zoom"])
     accounts: dict[str, str] = Field(default_factory=dict)
     calendars: list[Literal["google", "microsoft"]] = Field(
         default_factory=lambda: ["google", "microsoft"]

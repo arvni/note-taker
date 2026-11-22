@@ -64,8 +64,19 @@ def test_timezone_aware_times_are_stored_as_utc(msession, mpolicy):
 
 
 def test_links_without_a_bot_are_skipped(msession, mpolicy):
-    report = sync(msession, mpolicy, item("t1", TEAMS), item("z1", "https://zoom.us/j/1"))
-    assert set(report.skipped) == {"t1", "z1"} and report.added == 0
+    report = sync(
+        msession,
+        mpolicy,
+        item("x1", "https://webex.com/meet/abc"),
+        item("z1", "https://zoom.us/j/1"),
+    )
+    assert set(report.skipped) == {"x1", "z1"} and report.added == 0  # z1: no valid meeting id
+
+
+def test_teams_and_zoom_links_are_scheduled(msession, mpolicy):
+    report = sync(msession, mpolicy, item("t1", TEAMS), item("z1", "https://zoom.us/j/85012345678"))
+    assert report.added == 2 and not report.skipped
+    assert {get(msession, k).platform for k in ("t1", "z1")} == {"teams", "zoom"}
 
 
 def test_meeting_missing_from_list_is_cancelled_and_can_come_back(msession, mpolicy):
