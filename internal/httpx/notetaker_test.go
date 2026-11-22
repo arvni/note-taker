@@ -150,3 +150,48 @@ func TestNotetakerPublishedRespectsSwitchAndMissingToken(t *testing.T) {
 		t.Fatalf("no token configured: status %d, want 404", rec.Code)
 	}
 }
+
+func TestNotetakerKeys(t *testing.T) {
+	mux := http.NewServeMux()
+	var askedOrg db.OrgID
+	NewNotetakerHandler(t.TempDir(), ntToken, 7, true, nil, nil).
+		WithKeys(func(_ context.Context, org db.OrgID) (NotetakerKeys, error) {
+			askedOrg = org
+			return NotetakerKeys{ElevenLabs: "el-key", Anthropic: ""}, nil
+		}).Register(mux)
+	get := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/internal/notetaker/keys", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get(""); rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "el-key") {
+		t.Fatalf("no token: %d %s", rec.Code, rec.Body)
+	}
+	if rec := get(strings.Repeat("x", 32)); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", rec.Code)
+	}
+	rec := get(ntToken)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || askedOrg != 7 {
+		t.Fatalf("status %d cache %q org %d", rec.Code, rec.Header().Get("Cache-Control"), askedOrg)
+	}
+	var got map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got["elevenlabs_api_key"] != "el-key" || len(got) != 1 {
+		t.Fatalf("body %v: unset keys must be left out", got)
+	}
+
+	// Without WithKeys (or without a token) the route does not exist.
+	bare := http.NewServeMux()
+	NewNotetakerHandler(t.TempDir(), ntToken, 1, true, nil, nil).Register(bare)
+	req := httptest.NewRequest(http.MethodGet, "/internal/notetaker/keys", nil)
+	req.Header.Set("Authorization", "Bearer "+ntToken)
+	r2 := httptest.NewRecorder()
+	bare.ServeHTTP(r2, req)
+	if r2.Code != http.StatusNotFound {
+		t.Fatalf("keys without WithKeys: %d", r2.Code)
+	}
+}

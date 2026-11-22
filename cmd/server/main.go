@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -401,7 +402,18 @@ func serve(cfg *config.Config) {
 	// In-house notetaker: it calls back here when a meeting is published, and the
 	// notes are emailed like Fireflies notes. 404 unless NOTETAKER_TOKEN is set.
 	httpx.NewNotetakerHandler(cfg.FirefliesDownloadDir, cfg.NotetakerToken, db.OrgID(cfg.AdminOrgID),
-		cfg.NotetakerNotify, onboardingResolve, calRepo.MatchAttendees).Register(mux)
+		cfg.NotetakerNotify, onboardingResolve, calRepo.MatchAttendees).
+		WithKeys(func(ctx context.Context, org db.OrgID) (httpx.NotetakerKeys, error) {
+			a, err := appSettings.Get(ctx, org)
+			if errors.Is(err, tokens.ErrNoAppSettings) {
+				return httpx.NotetakerKeys{}, nil
+			}
+			if err != nil {
+				return httpx.NotetakerKeys{}, err
+			}
+			return httpx.NotetakerKeys{ElevenLabs: a.ElevenLabsAPIKey, Anthropic: a.AnthropicAPIKey}, nil
+		}).
+		Register(mux)
 	httpx.NewSettingsHandler(zohoSettings, appSettings, auth, zohoRedirect, googleRedirect).Register(mux)
 	if spaFS, err := web.SPA(); err == nil {
 		httpx.NewSPAHandler(spaFS).Register(mux)

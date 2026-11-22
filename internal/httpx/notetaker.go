@@ -36,7 +36,23 @@ type NotetakerHandler struct {
 	senderFor      onboarding.Resolver
 	matchAttendees func(ctx context.Context, org db.OrgID, start time.Time, window time.Duration, title string) ([]calendar.Attendee, error)
 
+	keysFor func(ctx context.Context, org db.OrgID) (NotetakerKeys, error)
+
 	mu sync.Mutex // one meeting at a time: no double send on concurrent retries
+}
+
+// NotetakerKeys are the API keys the notetaker uses, entered in Settings.
+// Empty means "not set in Settings": the notetaker then uses its own env.
+type NotetakerKeys struct {
+	ElevenLabs string `json:"elevenlabs_api_key,omitempty"`
+	Anthropic  string `json:"anthropic_api_key,omitempty"`
+}
+
+// WithKeys serves GET /internal/notetaker/keys, so the keys live encrypted in
+// fathom's Settings instead of in the notetaker's env file.
+func (h *NotetakerHandler) WithKeys(keysFor func(ctx context.Context, org db.OrgID) (NotetakerKeys, error)) *NotetakerHandler {
+	h.keysFor = keysFor
+	return h
 }
 
 func NewNotetakerHandler(root, token string, adminOrg db.OrgID, notify bool,
@@ -49,6 +65,7 @@ func NewNotetakerHandler(root, token string, adminOrg db.OrgID, notify bool,
 
 func (h *NotetakerHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/notetaker/published", h.published)
+	mux.HandleFunc("GET /internal/notetaker/keys", h.keys)
 }
 
 type notetakerMeta struct {
@@ -180,4 +197,23 @@ func sendMeetingNotes(ctx context.Context, senderFor onboarding.Resolver, org db
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+func (h *NotetakerHandler) keys(w http.ResponseWriter, r *http.Request) {
+	if len(h.token) < 32 || h.keysFor == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !h.authorised(r) {
+		writeErr(w, http.StatusUnauthorized, "unauthorised")
+		return
+	}
+	k, err := h.keysFor(r.Context(), h.adminOrg)
+	if err != nil {
+		log.Printf("notetaker keys: %v", err)
+		writeErr(w, http.StatusInternalServerError, "could not load keys")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, k)
 }

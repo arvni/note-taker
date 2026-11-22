@@ -29,6 +29,7 @@ from meetings.config import MeetingsPolicy, Settings
 from meetings.delivery.mailer import Mailer, MailerUnavailable, build_mailer
 from meetings.delivery.service import auto_deliver
 from meetings.exports.service import render_exports
+from meetings.fathom_keys import with_fathom_keys
 from meetings.jobs import reset_stages, run_stage
 from meetings.media import MediaStore, sha256_file
 from meetings.models import Capture, Chunk, Delivery, Meeting, Segment
@@ -99,7 +100,7 @@ class Pipeline:
         self._notes_backend = notes_backend
         self._mailer_factory = mailer_factory or (lambda: build_mailer(settings.smtp))
         self._transcriber_factory = transcriber_factory or (
-            lambda name: build_transcriber(name, settings, policy)
+            lambda name: build_transcriber(name, with_fathom_keys(settings), policy)
         )
 
     # ------------------------------------------------------------------ entry
@@ -336,7 +337,9 @@ class Pipeline:
     def _stage_notes(self, meeting: Meeting) -> None:
         if self.policy.llm.provider == "disabled":
             return
-        backend = self._notes_backend or AnthropicNotesBackend(self.settings.anthropic)
+        backend = self._notes_backend or AnthropicNotesBackend(
+            with_fathom_keys(self.settings).anthropic
+        )
         create_notes(self.session, meeting, self.policy, backend)
 
     def _stage_exports(self, meeting: Meeting) -> None:

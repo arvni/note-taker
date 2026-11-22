@@ -229,7 +229,7 @@ function AppSettingsCard() {
 
   async function save() {
     setErr(""); setSaved(false);
-    try { await api.saveAppSettings(f); setF({ ...f, smtp_pass: "", fathom_api_key: "", fireflies_api_key: "", google_oauth_client_secret: "" }); setSaved(true); setA(await api.appSettings()); }
+    try { await api.saveAppSettings(f); setF({ ...f, smtp_pass: "", fathom_api_key: "", fireflies_api_key: "", elevenlabs_api_key: "", anthropic_api_key: "", google_oauth_client_secret: "" }); setSaved(true); setA(await api.appSettings()); }
     catch (e: any) { setErr(e.message); }
   }
 
@@ -255,6 +255,10 @@ function AppSettingsCard() {
       <h4>Fireflies.ai</h4>
       <p className="muted" style={{ margin: "0 0 8px" }}>API key (Fireflies → Settings → Developer). Webhook endpoint to set in Fireflies: <code>{a?.google_redirect_uri ? a.google_redirect_uri.replace("/oauth/google/callback","/webhooks/fireflies") : "https://<your-domain>/webhooks/fireflies"}</code></p>
       <label className="field"><span>Fireflies API key {a?.has_fireflies_key && <em className="muted">(set)</em>}</span><input type="password" value={f.fireflies_api_key ?? ""} onChange={on("fireflies_api_key")} placeholder={a?.has_fireflies_key ? "••••••••" : ""} /></label>
+      <h4>In-house notetaker</h4>
+      <p className="muted" style={{ margin: "0 0 8px" }}>Keys the notetaker uses for transcription (ElevenLabs Scribe) and meeting notes (Anthropic). Stored encrypted; leave blank to keep the current key.</p>
+      <label className="field"><span>ElevenLabs API key {a?.has_elevenlabs_key && <em className="muted">(set)</em>}</span><input type="password" autoComplete="off" value={f.elevenlabs_api_key ?? ""} onChange={on("elevenlabs_api_key")} placeholder={a?.has_elevenlabs_key ? "••••••••" : ""} /></label>
+      <label className="field"><span>Anthropic API key {a?.has_anthropic_key && <em className="muted">(set)</em>}</span><input type="password" autoComplete="off" value={f.anthropic_api_key ?? ""} onChange={on("anthropic_api_key")} placeholder={a?.has_anthropic_key ? "••••••••" : ""} /></label>
 
       <h4>Sync</h4>
       <p className="muted" style={{ margin: "0 0 8px" }}>How often calendars are pulled from Zoho and pushed to the Fathom calendar (e.g. 5m, 15m, 1h; min 1m). Blank = default.</p>
