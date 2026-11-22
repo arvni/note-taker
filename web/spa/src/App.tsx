@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type Employee, type Me, type Stats, type ImportResult, type EmployeeDetail, type DestEvent, type ZohoSettings, type AppSettings, type RecMeeting, type SyncStatus } from "./api";
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
@@ -721,6 +721,7 @@ function RecordingsView() {
   const [impBusy, setImpBusy] = useState(false);
   const [impMsg, setImpMsg] = useState("");
   const [syncBusy, setSyncBusy] = useState(false);
+  const [open, setOpen] = useState("");
   function reload() { api.recordings().then((r) => setMeetings(r.meetings)).catch((e) => setErr(e.message)); }
   useEffect(() => { reload(); }, []);
 
@@ -753,11 +754,11 @@ function RecordingsView() {
   return (
     <main>
       <section className="toolbar">
-        <div style={{ flex: 1 }}><strong>Meeting files</strong> <span className="muted">transcripts &amp; summaries downloaded from Fireflies</span></div>
+        <div style={{ flex: 1 }}><strong>Meetings</strong> <span className="muted">notes, transcripts &amp; recordings from the notetaker and Fireflies — click a meeting to open it</span></div>
         <button className="btn" disabled={syncBusy} onClick={syncAll} title="List all Fireflies meetings and download any not yet imported">
           {syncBusy ? "Syncing\u2026" : "\u21bb Sync from Fireflies"}
         </button>
-        <input className="search" style={{ flex: "0 0 230px", minWidth: 0 }} placeholder="\u2026or import one by transcript ID"
+        <input className="search" style={{ flex: "0 0 230px", minWidth: 0 }} placeholder="…or import one by transcript ID"
           value={impId} onChange={(e) => setImpId(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") importById(); }} />
         <button className="btn primary" disabled={!impId.trim() || impBusy} onClick={importById}>{impBusy ? "Importing\u2026" : "Import"}</button>
@@ -769,26 +770,68 @@ function RecordingsView() {
           <thead><tr><th>Meeting</th><th>When</th><th>Length</th><th>Files</th><th>Send to</th></tr></thead>
           <tbody>
             {meetings?.map((m) => (
-              <tr key={m.dir}>
-                <td><div className="emp"><strong>{m.title}</strong>{m.transcript_url && <a className="sub mini-link" href={m.transcript_url} target="_blank" rel="noreferrer">open in Fireflies ↗</a>}</div></td>
-                <td>{fmt(m.date)}</td>
-                <td>{m.duration ? Math.round(m.duration) + " min" : "\u2014"}</td>
-                <td><div className="src">{m.files.map((f) => (
-                  <span key={f.name} className="chip">
-                    <a className="mini-link" href={fileURL(m.dir, f.name)} target="_blank" rel="noreferrer">{f.name}</a>
-                    {" "}<a className="mini-link" href={fileURL(m.dir, f.name, true)} title="download">⬇</a>
-                    <span className="muted" style={{ marginLeft: 4 }}>{kb(f.size)}</span>
-                  </span>
-                ))}</div></td>
-                <td><SendCell dir={m.dir} /></td>
-              </tr>
+              <Fragment key={m.dir}>
+                <tr className="clickable" onClick={() => setOpen(open === m.dir ? "" : m.dir)}>
+                  <td><div className="emp">
+                    <strong>{open === m.dir ? "\u25be " : "\u25b8 "}{m.title}</strong>
+                    <span className="sub">
+                      <span className={"srcbadge " + m.source}>{m.source === "notetaker" ? "Notetaker" + (m.platform ? " \u00b7 " + platformName(m.platform) : "") : "Fireflies"}</span>
+                      {m.transcript_url && <a className="mini-link" href={m.transcript_url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}> open in Fireflies \u2197</a>}
+                    </span>
+                  </div></td>
+                  <td>{fmt(m.date)}</td>
+                  <td>{m.duration ? Math.max(1, Math.round(m.duration)) + " min" : "\u2014"}</td>
+                  <td><span className="muted">{m.files.length} files</span></td>
+                  <td onClick={(e) => e.stopPropagation()}><SendCell dir={m.dir} /></td>
+                </tr>
+                {open === m.dir && <tr className="recdetail"><td colSpan={5}><RecordingDetail m={m} fileURL={fileURL} kb={kb} /></td></tr>}
+              </Fragment>
             ))}
-            {meetings && meetings.length === 0 && <tr><td colSpan={5} className="empty">No meeting files yet. They appear here after Fireflies sends a completed transcription webhook.</td></tr>}
-            {!meetings && !err && <tr><td colSpan={5} className="empty">Loading…</td></tr>}
+            {meetings && meetings.length === 0 && <tr><td colSpan={5} className="empty">No meetings yet. They appear here when the notetaker finishes a meeting or Fireflies sends a transcript.</td></tr>}
+            {!meetings && !err && <tr><td colSpan={5} className="empty">Loading\u2026</td></tr>}
           </tbody>
         </table>
       </section>
     </main>
+  );
+}
+
+const platformName = (p: string) => ({ google_meet: "Google Meet", teams: "Teams", zoom: "Zoom", upload: "Upload" } as Record<string, string>)[p] || p;
+
+// RecordingDetail: one meeting opened in place: audio, notes, transcript, downloads.
+function RecordingDetail({ m, fileURL, kb }: { m: RecMeeting; fileURL: (dir: string, name: string, dl?: boolean) => string; kb: (n: number) => string }) {
+  const has = (n: string) => m.files.some((f) => f.name === n);
+  const tabs = ([["summary.txt", "Notes"], ["transcript.txt", "Transcript"]] as const).filter(([n]) => has(n));
+  const [tab, setTab] = useState<string>(tabs[0]?.[0] ?? "");
+  const [text, setText] = useState<Record<string, string>>({});
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!tab || text[tab] !== undefined) return;
+    api.recordingText(m.dir, tab).then((t) => setText((x) => ({ ...x, [tab]: t }))).catch((e) => setErr(e.message));
+  }, [tab]);
+  const downloads = m.files.filter((f) => f.name !== "metadata.json");
+  return (
+    <div className="recbox">
+      {m.speakers && m.speakers.length > 0 && (
+        <div className="recrow"><span className="muted">In the meeting</span> {m.speakers.map((s) => <span key={s} className="chip">{s}</span>)}</div>
+      )}
+      {has("audio.ogg") && <audio className="recaudio" controls preload="none" src={fileURL(m.dir, "audio.ogg")} />}
+      {tabs.length > 0 && (
+        <>
+          <div className="rectabs">
+            {tabs.map(([n, label]) => <button key={n} className={"rectab" + (tab === n ? " on" : "")} onClick={() => setTab(n)}>{label}</button>)}
+          </div>
+          {err ? <div className="banner bad">{err}</div>
+            : <pre className="rectext" dir="auto">{text[tab] ?? "Loading\u2026"}</pre>}
+        </>
+      )}
+      <div className="recrow"><span className="muted">Download</span> {downloads.map((f) => (
+        <span key={f.name} className="chip">
+          <a className="mini-link" href={fileURL(m.dir, f.name, true)}>{f.name}</a>
+          <span className="muted" style={{ marginLeft: 4 }}>{kb(f.size)}</span>
+        </span>
+      ))}</div>
+    </div>
   );
 }
 
