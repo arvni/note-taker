@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import Path
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from meetings.config import MeetingsPolicy
 from meetings.models import Chunk, Meeting, Participant, Segment, SpeakerTimelineEntry, SpeakerTrack
+from meetings.speakers.devices import device_spans, device_timeline, map_devices, read_levels
 from meetings.speakers.link import OverlapWord, link_across_chunks
 from meetings.speakers.match import LabelKey, TimelineSpan, match_labels
 from meetings.speakers.resolve import resolve_tracks
@@ -20,8 +22,36 @@ def _key(segment: Segment) -> LabelKey:
     return (segment.chunk_seq or 0, segment.chunk_speaker or NO_LABEL)
 
 
-def assign_speakers(session: Session, meeting: Meeting, policy: MeetingsPolicy) -> int:
-    """(Re)build speaker tracks. Manual renames are kept by track label."""
+def _device_timeline(
+    streams_log: Path | None, tiles: list[TimelineSpan], policy: MeetingsPolicy
+) -> list[TimelineSpan]:
+    """Speech per device, named via the tiles; [] when that is not possible."""
+    if streams_log is None or not tiles:
+        return []
+    sp = policy.speakers
+    spans = device_spans(read_levels(streams_log), min_level=sp.stream_min_level)
+    owners = map_devices(
+        spans,
+        tiles,
+        lag_ms=sp.ui_speaker_lag_ms - sp.stream_lag_ms,
+        min_share=sp.min_overlap_share,
+        min_margin=sp.min_margin,
+    )
+    return device_timeline(spans, owners)
+
+
+def assign_speakers(
+    session: Session,
+    meeting: Meeting,
+    policy: MeetingsPolicy,
+    *,
+    streams_log: Path | None = None,
+) -> int:
+    """(Re)build speaker tracks. Manual renames are kept by track label.
+
+    With ``speakers.source: streams`` and a level log from the bot, voices are
+    matched to *devices* (see ``devices.py``); otherwise to tile highlights.
+    """
     manual = {
         t.label: t.display_name
         for t in session.scalars(
@@ -59,11 +89,17 @@ def assign_speakers(session: Session, meeting: Meeting, policy: MeetingsPolicy) 
             select(SpeakerTimelineEntry).where(SpeakerTimelineEntry.meeting_id == meeting.id)
         )
     ]
-    use_timeline = policy.speakers.source == "platform_timeline" and bool(timeline)
+    source = policy.speakers.source
+    devices = _device_timeline(streams_log, timeline, policy) if source == "streams" else []
+    use_timeline = source != "none" and bool(timeline)
+    if devices:
+        timeline, lag_ms, named_method = devices, policy.speakers.stream_lag_ms, "device"
+    else:
+        lag_ms, named_method = policy.speakers.ui_speaker_lag_ms, "platform"
     matches = match_labels(
         label_spans,
         timeline if use_timeline else [],
-        lag_ms=policy.speakers.ui_speaker_lag_ms,
+        lag_ms=lag_ms,
         min_share=policy.speakers.min_overlap_share,
         min_margin=policy.speakers.min_margin,
     )
@@ -95,7 +131,9 @@ def assign_speakers(session: Session, meeting: Meeting, policy: MeetingsPolicy) 
         p.id: p.display_name
         for p in session.scalars(select(Participant).where(Participant.meeting_id == meeting.id))
     }
-    specs = resolve_tracks(keys_in_order, matches, links, names, has_timeline=use_timeline)
+    specs = resolve_tracks(
+        keys_in_order, matches, links, names, has_timeline=use_timeline, named_method=named_method
+    )
 
     tracks: dict[str, SpeakerTrack] = {}
     for spec in specs.values():

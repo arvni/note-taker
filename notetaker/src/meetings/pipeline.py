@@ -328,7 +328,10 @@ class Pipeline:
         meeting.primary_language = weights.most_common(1)[0][0] if weights else None
 
     def _stage_speakers(self, meeting: Meeting) -> None:
-        assign_speakers(self.session, meeting, self.policy)
+        log = self.media.root / meeting.uid / "bot" / "streams" / "streams.jsonl"
+        assign_speakers(
+            self.session, meeting, self.policy, streams_log=log if log.exists() else None
+        )
 
     def _stage_notes(self, meeting: Meeting) -> None:
         if self.policy.llm.provider == "disabled":

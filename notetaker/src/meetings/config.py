@@ -166,7 +166,11 @@ class AsrPolicy(BaseModel):
 
 
 class SpeakerPolicy(BaseModel):
-    source: Literal["platform_timeline", "none"] = "platform_timeline"
+    # streams: who spoke from which device (per-stream level log), falling back
+    # to tile highlights when there is no log or no device could be named.
+    source: Literal["streams", "platform_timeline", "none"] = "streams"
+    stream_min_level: float = 0.01  # Meet's audio level (0..1) that counts as speech
+    stream_lag_ms: int = 0  # levels arrive with the audio, no UI delay
     ui_speaker_lag_ms: int = 600
     min_overlap_share: float = 0.6
     min_margin: float = 0.2

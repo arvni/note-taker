@@ -49,7 +49,7 @@ MEETING_STATUSES = (
     "failed",
 )
 CONSENT_METHODS = ("admitted", "joined", "chat_allow", "upload")
-SPEAKER_METHODS = ("platform", "reference_clip", "overlap_link", "manual", "none")
+SPEAKER_METHODS = ("platform", "device", "reference_clip", "overlap_link", "manual", "none")
 CHUNK_STATUSES = ("pending", "done", "failed")
 STAGE_STATUSES = ("pending", "running", "done", "failed")
 DELIVERY_STATUSES = ("pending", "sent", "failed", "refused")

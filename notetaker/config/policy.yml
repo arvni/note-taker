@@ -58,7 +58,9 @@ meetings:
     # 2026-11-19. Set back to true once on Enterprise.
     no_retention: false
   speakers:
-    source: platform_timeline
+    source: streams
+    stream_min_level: 0.01
+    stream_lag_ms: 0
     ui_speaker_lag_ms: 600
     min_overlap_share: 0.6
     min_margin: 0.2

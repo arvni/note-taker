@@ -22,7 +22,7 @@ class TrackSpec:
     label: str
     display_name: str
     participant_id: int | None
-    method: str  # platform | overlap_link | none
+    method: str  # platform | device | overlap_link | none
     confidence: float | None
 
 
@@ -33,6 +33,7 @@ def resolve_tracks(
     participant_names: dict[int, str],
     *,
     has_timeline: bool,
+    named_method: str = "platform",
     room_min_speech_ms: int = ROOM_MIN_SPEECH_MS,
 ) -> dict[LabelKey, TrackSpec]:
     uf = UnionFind()
@@ -77,7 +78,7 @@ def resolve_tracks(
             number = numbers.setdefault(root, len(numbers) + 1)
             name = participant_names.get(pid, f"Participant {pid}")
             result[key] = TrackSpec(
-                f"P{pid}.{number}", f"{name} · Speaker {number}", pid, "platform", None
+                f"P{pid}.{number}", f"{name} · Speaker {number}", pid, named_method, None
             )
             continue
 
@@ -85,7 +86,7 @@ def resolve_tracks(
             pid = next(iter(named))
             method = "overlap_link"
         else:
-            method = "platform"
+            method = named_method
 
         if pid is not None:
             shares = [matches[k] for k in members if own_pid(k) == pid]
