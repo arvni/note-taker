@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -109,14 +110,37 @@ type Scheduler interface {
 	Schedule(ctx context.Context, meetings []Meeting, horizon time.Duration) (Result, error)
 }
 
+// DestSource optionally lists upcoming meetings from the org's destination
+// (Fathom-watched) calendar, so a meeting added there — not only on an
+// employee's calendar — is also recorded by the bot. May be nil.
+type DestSource interface {
+	UpcomingDest(ctx context.Context, org db.OrgID, providers []string, now, until time.Time) ([]calendar.UpcomingMeeting, error)
+}
+
+// CalendarDestSource reads the destination calendar through a per-org resolver.
+// Resolve returns (nil, nil) when no destination is connected for the org, so
+// orgs without one simply fall back to their employee calendars.
+type CalendarDestSource struct {
+	Resolve func(ctx context.Context, org db.OrgID) (calendar.DestCalendar, error)
+}
+
+func (s CalendarDestSource) UpcomingDest(ctx context.Context, org db.OrgID, providers []string, now, until time.Time) ([]calendar.UpcomingMeeting, error) {
+	cal, err := s.Resolve(ctx, org)
+	if err != nil || cal == nil {
+		return nil, err
+	}
+	return calendar.UpcomingFromDestination(ctx, cal, providers, now, until)
+}
+
 // Dispatcher sends one org's upcoming meetings to the notetaker.
 type Dispatcher struct {
-	Source    Source
-	Client    Scheduler
-	Org       db.OrgID
-	Providers []string
-	Horizon   time.Duration
-	Now       func() time.Time
+	Source     Source
+	DestSource DestSource // optional: also record meetings on the Fathom-watched calendar
+	Client     Scheduler
+	Org        db.OrgID
+	Providers  []string
+	Horizon    time.Duration
+	Now        func() time.Time
 }
 
 // RunOnce builds the schedule and sends it. A notetaker that is down only
@@ -131,11 +155,34 @@ func (d *Dispatcher) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, fmt.Errorf("notetaker: upcoming meetings: %w", err)
 	}
 	meetings := make([]Meeting, 0, len(upcoming))
+	seen := make(map[string]bool, len(upcoming))
 	for _, u := range upcoming {
+		k := Key(u.MeetingURL, u.StartsAt)
+		seen[k] = true
 		meetings = append(meetings, Meeting{
-			Key: Key(u.MeetingURL, u.StartsAt), URL: u.MeetingURL, Title: u.Title,
+			Key: k, URL: u.MeetingURL, Title: u.Title,
 			StartsAt: u.StartsAt.UTC(), EndsAt: u.EndsAt, Attendees: u.Attendees,
 		})
+	}
+	// Also record meetings added only to the Fathom-watched destination calendar.
+	// A destination hiccup must not cancel the employee-calendar meetings, so on
+	// error we log and push what we have; the next cycle repairs it.
+	if d.DestSource != nil {
+		destUp, err := d.DestSource.UpcomingDest(ctx, d.Org, d.Providers, now, now.Add(d.Horizon))
+		if err != nil {
+			log.Printf("notetaker: destination calendar skipped: %v", err)
+		}
+		for _, u := range destUp {
+			k := Key(u.MeetingURL, u.StartsAt)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			meetings = append(meetings, Meeting{
+				Key: k, URL: u.MeetingURL, Title: u.Title,
+				StartsAt: u.StartsAt.UTC(), EndsAt: u.EndsAt, Attendees: u.Attendees,
+			})
+		}
 	}
 	return d.Client.Schedule(ctx, meetings, d.Horizon)
 }

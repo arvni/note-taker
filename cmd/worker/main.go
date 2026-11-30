@@ -257,6 +257,20 @@ func main() {
 			Source: calRepo, Client: notetaker.NewClient(cfg.NotetakerURL, cfg.NotetakerToken),
 			Org: db.OrgID(cfg.AdminOrgID), Providers: cfg.NotetakerProviders, Horizon: cfg.NotetakerHorizon,
 		}
+		// Also record meetings added to the Fathom-watched destination calendar
+		// (not only those on employees' calendars). Uses the same per-org Google
+		// destination credential as the sync engine; nil when none is connected.
+		disp.DestSource = notetaker.CalendarDestSource{Resolve: func(ctx context.Context, org db.OrgID) (calendar.DestCalendar, error) {
+			if d, err := destStore.Get(ctx, org); err == nil {
+				if oc := googleOAuthFor(ctx, org); oc != nil {
+					return google.NewClient(cfg.GoogleCalendarBase, d.CalendarID, google.NewRefreshTokenSource(oc, d.RefreshToken)), nil
+				}
+			}
+			if cfg.GoogleCalendarID != "" && (cfg.GoogleCredentialsFile != "" || cfg.GoogleAccessToken != "") {
+				return google.NewClient(cfg.GoogleCalendarBase, cfg.GoogleCalendarID, envTS), nil
+			}
+			return nil, nil // no destination connected: employee calendars only
+		}}
 		go directory.RunPeriodic(ctx, cfg.NotetakerInterval, func(ctx context.Context) error {
 			res, err := disp.RunOnce(ctx)
 			if err == nil && res.Added+res.Updated+res.Cancelled > 0 {

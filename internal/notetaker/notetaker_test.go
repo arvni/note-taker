@@ -111,3 +111,49 @@ func TestScheduleReportsHTTPErrors(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+type fakeDest struct{ meetings []calendar.UpcomingMeeting }
+
+func (f fakeDest) UpcomingDest(_ context.Context, _ db.OrgID, _ []string, _, _ time.Time) ([]calendar.UpcomingMeeting, error) {
+	return f.meetings, nil
+}
+
+func TestDispatcherMergesDestinationCalendar(t *testing.T) {
+	var gotBody struct {
+		Meetings []Meeting `json:"meetings"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"added":0,"updated":0,"cancelled":0,"unchanged":0,"skipped":{}}`))
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 11, 22, 17, 0, 0, 0, time.UTC)
+	shared := now.Add(time.Hour)
+	src := &fakeSource{meetings: []calendar.UpcomingMeeting{{
+		MeetingURL: "https://meet.google.com/aaa-aaaa-aaa", Provider: "google_meet",
+		Title: "Employee", StartsAt: shared, Attendees: []string{"e@lab.test"},
+	}}}
+	dest := fakeDest{meetings: []calendar.UpcomingMeeting{
+		// same occurrence as the employee one: must be deduped out
+		{MeetingURL: "https://meet.google.com/aaa-aaaa-aaa", Provider: "google_meet", Title: "Dup", StartsAt: shared},
+		// only on the destination calendar: must be added
+		{MeetingURL: "https://meet.google.com/bbb-bbbb-bbb", Provider: "google_meet", Title: "Dest only", StartsAt: now.Add(2 * time.Hour)},
+	}}
+	d := &Dispatcher{Source: src, DestSource: dest, Client: NewClient(srv.URL, token), Org: 1,
+		Providers: []string{"google_meet"}, Horizon: 24 * time.Hour, Now: func() time.Time { return now }}
+
+	if _, err := d.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if len(gotBody.Meetings) != 2 {
+		t.Fatalf("want 2 merged meetings, got %d: %+v", len(gotBody.Meetings), gotBody.Meetings)
+	}
+	urls := map[string]bool{}
+	for _, m := range gotBody.Meetings {
+		urls[m.URL] = true
+	}
+	if !urls["https://meet.google.com/aaa-aaaa-aaa"] || !urls["https://meet.google.com/bbb-bbbb-bbb"] {
+		t.Fatalf("merged urls = %v", urls)
+	}
+}
