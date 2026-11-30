@@ -16,7 +16,10 @@ from meetings.pipeline import AudioTools, Pipeline
 DURATION = 11 * 60_000  # → chunks cut at 5:00 and 10:00 … tail merged → 2 chunks
 
 
-def fake_audio() -> AudioTools:
+def fake_audio(volumes: dict[int, float] | None = None, default_peak: float = -6.0) -> AudioTools:
+    """``volumes`` maps a chunk seq to its peak dB; others use ``default_peak``
+    (loud enough to count as voice). Chunk files are written as ``<seq>``."""
+
     def normalise(src: Path, asr: Path, playback: Path) -> None:
         asr.write_bytes(b"flac")
         playback.write_bytes(b"ogg")
@@ -24,11 +27,16 @@ def fake_audio() -> AudioTools:
     def cut(src: Path, start: int, end: int, out: Path) -> None:
         out.write_bytes(f"{start}-{end}".encode())
 
+    def measure_volume(path: Path) -> tuple[float, float]:
+        peak = (volumes or {}).get(int(path.stem), default_peak)
+        return peak - 15.0, peak
+
     return AudioTools(
         normalise=normalise,
         probe_duration_ms=lambda _p: DURATION,
         detect_silences=lambda _p, **_k: [Silence(299_000, 301_000)],
         cut=cut,
+        measure_volume=measure_volume,
     )
 
 
@@ -61,13 +69,13 @@ def source(tmp_path) -> Path:
 
 @pytest.fixture
 def make_pipeline(msession, mpolicy, tmp_path, notes_backend):
-    def build(transcriber):
+    def build(transcriber, audio=None):
         settings = Settings(media_dir=tmp_path / "media")
         return Pipeline(
             msession,
             settings,
             mpolicy,
-            audio=fake_audio(),
+            audio=audio or fake_audio(),
             transcriber_factory=lambda _n: transcriber,
             notes_backend=notes_backend,
         )
@@ -80,6 +88,33 @@ def _stages(session, meeting_id):
         r.stage: r.status
         for r in session.scalars(select(StageRun).where(StageRun.meeting_id == meeting_id))
     }
+
+
+def test_silent_chunk_is_skipped_not_sent(msession, make_pipeline, source):
+    # Two chunks (cut at 5:00); chunk 1 is silence → never sent to the provider,
+    # kept as an empty done result. The meeting still succeeds on chunk 0.
+    fake = FakeTranscriber()
+    pipeline = make_pipeline(fake, audio=fake_audio(volumes={1: -80.0}))
+    meeting = pipeline.create_upload(source, title="Standup", organiser_email="a@lab.test")
+    pipeline.process(meeting)
+
+    assert fake.calls == [0]  # the silent chunk was never transcribed (or billed)
+    chunks = msession.scalars(select(Chunk).order_by(Chunk.seq)).all()
+    assert all(c.status == "done" for c in chunks)
+    assert chunks[1].result["words"] == []
+    assert meeting.status in ("ready", "delivered")
+
+
+def test_all_silent_meeting_ends_no_speech(msession, make_pipeline, source):
+    fake = FakeTranscriber()
+    pipeline = make_pipeline(fake, audio=fake_audio(default_peak=-90.0))
+    meeting = pipeline.create_upload(source, title="Empty room", organiser_email="a@lab.test")
+    outcome = pipeline.process(meeting)
+
+    assert fake.calls == []  # nothing was ever sent to the model
+    assert meeting.status == "no_speech"
+    assert "no speech" in meeting.status_detail
+    assert "notes" not in outcome  # stopped after stitch, before notes
 
 
 def test_upload_end_to_end(msession, make_pipeline, source):

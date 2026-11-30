@@ -70,7 +70,9 @@ def test_policy_file_meetings_section_loads_and_matches_spec():
     assert policy.arabic.primary_dialects == ["ar-OM", "ar-AE", "ar-SA", "ar-QA"]
     assert policy.delivery.mode == "review_first"
     assert policy.delivery.allow_external_recipients is False
-    assert set(policy.consent_message) == {"en", "fa", "ar"}
+    # In-meeting chat notices are disabled in policy.yml: the bot posts no message.
+    assert policy.consent_message == {}
+    assert policy.recording_message == {}
 
 
 def test_missing_policy_file_gives_safe_defaults(tmp_path):

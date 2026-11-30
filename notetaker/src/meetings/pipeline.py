@@ -60,6 +60,7 @@ class AudioTools:
     probe_duration_ms: Callable[[Path], int] = ffmpeg.probe_duration_ms
     detect_silences: Callable[..., list[ffmpeg.Silence]] = ffmpeg.detect_silences
     cut: Callable[[Path, int, int, Path], None] = ffmpeg.cut
+    measure_volume: Callable[[Path], tuple[float, float]] = ffmpeg.measure_volume
 
 
 def result_to_dict(result: AsrResult) -> dict:
@@ -163,6 +164,14 @@ class Pipeline:
                 meeting.status_detail = f"stage {stage} {status}"
                 self.session.commit()
                 return outcome
+            # Nobody spoke while the bot was in the room: a real, non-error
+            # outcome. Stop before notes so an empty transcript is never sent to
+            # the model or surfaced as a failure.
+            if stage == "stitch" and not self._has_speech(meeting):
+                meeting.status = "no_speech"
+                meeting.status_detail = "no speech was recorded in this meeting"
+                self.session.commit()
+                return outcome
         sent = self.session.scalar(
             select(Delivery.id).where(
                 Delivery.meeting_id == meeting.id,
@@ -185,6 +194,17 @@ class Pipeline:
         )
         self.session.commit()
         return outcome
+
+    def _has_speech(self, meeting: Meeting) -> bool:
+        """Any stitched segment that carries words (not a silence gap)."""
+        seg = self.session.scalar(
+            select(Segment.id).where(
+                Segment.meeting_id == meeting.id,
+                Segment.is_gap.is_(False),
+                Segment.text_verbatim != "",
+            )
+        )
+        return seg is not None
 
     # ----------------------------------------------------------------- stages
     def _capture(self, meeting: Meeting) -> Capture:
@@ -256,13 +276,36 @@ class Pipeline:
         transcriber = self._transcriber_factory(chunks[0].provider)
         hints = hints_for(meeting, self.policy)
 
+        # Voice gate: measure each chunk's peak level first and never spend ASR
+        # credits on silence. A chunk with no voice is kept as an empty (done)
+        # result; only chunks that actually contain sound are sent to the model.
+        asr = self.policy.asr
+        voiced: list[Chunk] = []
+        for chunk in chunks:
+            if asr.skip_silent_chunks:
+                _, peak_db = self.audio.measure_volume(Path(chunk.path))
+                if peak_db < asr.voice_floor_db:
+                    core = {k: v for k, v in (chunk.result or {}).items() if k.startswith("core_")}
+                    chunk.result = {**core, **result_to_dict(AsrResult(words=[]))}
+                    chunk.status = "done"
+                    chunk.error = None
+                    logger.info(
+                        "chunk %s of meeting %s is silent (peak %.1f dB); skipped ASR",
+                        chunk.seq, meeting.id, peak_db,
+                    )  # fmt: skip
+                    self.session.commit()
+                    continue
+            voiced.append(chunk)
+        if not voiced:
+            return
+
         def call(path: str) -> AsrResult:
             return transcriber.transcribe(Path(path), hints)
 
         # Network calls run in threads; every database write stays on this thread.
         workers = max(1, self.policy.chunking.parallel_uploads)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(call, chunk.path): chunk for chunk in chunks}
+            futures = {pool.submit(call, chunk.path): chunk for chunk in voiced}
             for future in as_completed(futures):
                 chunk = futures[future]
                 chunk.attempts += 1

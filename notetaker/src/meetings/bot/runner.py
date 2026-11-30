@@ -49,6 +49,7 @@ from meetings.config import MeetingsPolicy
 logger = logging.getLogger(__name__)
 
 MAX_CONSECUTIVE_ERRORS = 20  # ~5 s of a broken page at 250 ms
+POLL_STEP_TIMEOUT_S = 10.0  # a single live-page read may not hang the bot longer
 
 
 @dataclass
@@ -128,6 +129,18 @@ async def run_bot(
             dom_dumps.pop(0)
             path.write_text(await page.content(), encoding="utf-8")
 
+    # A single Playwright call that hangs on the live meeting page (a roster or
+    # chat read, a snapshot) must not freeze the whole bot: time each poll step
+    # out so it is logged, counted as an error and retried, and the bot leaves
+    # cleanly after MAX_CONSECUTIVE_ERRORS instead of sitting frozen until the
+    # platform drops it.
+    async def timed(name, coro):
+        try:
+            return await asyncio.wait_for(coro, POLL_STEP_TIMEOUT_S)
+        except TimeoutError:
+            logger.warning("poll step %r exceeded %ss on the live page", name, POLL_STEP_TIMEOUT_S)
+            raise
+
     known: set[str] = set()  # roster names already seen
     recording = False
     errors = 0
@@ -140,9 +153,13 @@ async def run_bot(
         nonlocal t0, recording
         leave = False
         for action in actions:
+            logger.debug("action: %s", type(action).__name__)
             if isinstance(action, PostNotice):
+                text = notice_text(policy, action.kind)
+                if not text.strip():
+                    continue  # notice disabled in policy: post nothing at all
                 try:
-                    await adapter.post_chat(page, notice_text(policy, action.kind))
+                    await adapter.post_chat(page, text)
                     result.notices += 1
                 except Exception as exc:  # never block a stop/leave on chat
                     logger.warning("could not post %s notice: %s", action.kind, exc)
@@ -185,22 +202,22 @@ async def run_bot(
             events = []
             try:
                 if machine.state == State.WAITING_IN_LOBBY:
-                    admission = await adapter.admission(page)
+                    admission = await timed("admission", adapter.admission(page))
                     if admission == "in_call":
                         events.append(Admitted(automatically=False))
                     elif admission == "denied":
                         events.append(Denied())
                 else:
-                    ended = await adapter.has_ended(page)
+                    ended = await timed("has_ended", adapter.has_ended(page))
                     if ended == "removed":
                         events.append(Removed())
                     elif ended == "ended":
                         events.append(MeetingEnded())
                     else:
-                        await adapter.keep_devices_off(page)
-                        messages = await adapter.chat_messages(page)
+                        await timed("keep_devices_off", adapter.keep_devices_off(page))
+                        messages = await timed("chat", adapter.chat_messages(page))
                         if dump_dir:
-                            await snapshot()
+                            await timed("snapshot", snapshot())
                             for m in messages:
                                 if seen is None or m.id not in seen:
                                     logger.info(
@@ -213,15 +230,15 @@ async def run_bot(
                             if m.id not in seen:
                                 seen.add(m.id)
                                 events.append(Chat(m.author, m.text, from_bot=m.from_bot))
-                        names = set(await adapter.roster(page))
+                        names = set(await timed("roster", adapter.roster(page)))
                         joined = tuple(sorted(names - known)) if known else ()
                         known |= names
                         events.append(Roster(tuple(sorted(names)), joined))
+                        logger.debug("roster: %r", sorted(names))
                         if recording:
                             timeline.sample_roster(rel_ms(), names)
-                            timeline.sample_speakers(
-                                rel_ms(), set(await adapter.active_speakers(page))
-                            )
+                            spoke = set(await timed("speakers", adapter.active_speakers(page)))
+                            timeline.sample_speakers(rel_ms(), spoke)
                 errors = 0
             except BotSignedOut:
                 raise

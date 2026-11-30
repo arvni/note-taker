@@ -129,6 +129,21 @@ def normalise(text: str) -> str:
     return " ".join(t for t in _DROP.split(text) if t)
 
 
+def is_notetaker(name: str, aliases: list[str]) -> bool:
+    """True when a roster name is another meeting bot, not a person.
+
+    Matched case-insensitively as a substring, so "Fireflies.ai Notetaker Saina"
+    is caught by "fireflies". Used to decide whether the bot is really alone:
+    a room whose only other occupants are notetakers holds no attendee.
+    """
+    folded = name.casefold()
+    return any(a.casefold() in folded for a in aliases if a.strip())
+
+
+def human_others(others: tuple[str, ...], aliases: list[str]) -> tuple[str, ...]:
+    return tuple(n for n in others if not is_notetaker(n, aliases))
+
+
 def is_allow(text: str, words: list[str]) -> bool:
     message = normalise(text)
     return bool(message) and message in {normalise(w) for w in words}
@@ -231,7 +246,9 @@ class ConsentMachine:
             return []
 
         if isinstance(event, Roster):
-            if event.others:
+            # Other notetakers/AI agents are not attendees: the bot is "alone"
+            # unless a real person is present, so it won't record a bot-only room.
+            if human_others(event.others, self.policy.notetaker_aliases):
                 self._alone_since = None
             elif self._alone_since is None:
                 self._alone_since = now

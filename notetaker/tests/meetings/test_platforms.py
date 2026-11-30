@@ -160,8 +160,9 @@ def test_let_straight_in_records_and_stops_on_request(platform, tmp_path):
     )
     assert result.consent_method == "joined" and capture.started == 1
     assert result.outcome == "stopped_by_attendee" and result.stopped_by == "Sara"
-    # the notice says "stop recording" too: read back, it must not stop anything
-    assert "stop recording" in page["sent"][0] and "Recording stopped" in page["sent"][-1]
+    # the bot posts a recording notice, then a "stopped" notice; its own notices,
+    # read back from chat, must never stop the recording themselves
+    assert "recording" in page["sent"][0].lower() and "Recording stopped" in page["sent"][-1]
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)

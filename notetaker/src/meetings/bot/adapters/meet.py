@@ -43,11 +43,11 @@ SELECTORS: dict[str, str] = {
     "chat_send": 'button[aria-label^="Send a message"]',
     "chat_message": "[data-message-id]",  # carries the message id
     "chat_sender": "[data-sender-name]",  # ancestor group; attribute holds the sender
-    "chat_text": "[data-message-text]",
-    # tiles (real Meet, 2026-11-21): one per participant; the name is the text a
-    # tooltip repeats from a visible span (read in _JS_TILES); the speaking
-    # indicator gets the class sxlEM while the person talks; only the bot's own
-    # tile has a "Backgrounds and effects" button. Meet's class names change
+    "chat_text": '[jsname="dTKtvb"], [data-message-text]',
+    # tiles (real Meet, verified against a 2026-11-22 page snapshot): one per
+    # participant ([data-participant-id]); the display name is a
+    # `span.notranslate` inside the tile (read in _JS_TILES); only the bot's own
+    # tile carries a "Backgrounds and effects" button. Meet's class names change
     # over time: when names or speakers stop showing up, re-check these against
     # a page snapshot (MEETINGS_BOT_DUMP_DOM) and override them in policy.
     "tile": "[data-participant-id]",
@@ -60,16 +60,23 @@ SELF_AUTHORS = {"you"}  # Meet labels the bot's own chat messages "You"
 
 _JS_TILES = """
 ([tileSel, speakingSel, selfSel]) => [...document.querySelectorAll(tileSel)].map(t => {
-  // The name: a tooltip whose text is also shown in a span next to it, in a
-  // wrapper without a button (button tooltips are labels like "Pin").
+  // The name: Meet marks the participant's display name with class
+  // "notranslate" (so Google Translate leaves it alone). Take the first
+  // non-empty one in the tile; fall back to the older tooltip-echo markup.
   let name = '';
-  for (const tip of t.querySelectorAll('[role="tooltip"]')) {
-    const wrap = tip.parentElement;
-    const label = (tip.textContent || '').trim();
-    if (!wrap || !label || wrap.querySelector('button, [role="button"]')) continue;
-    const shown = [...wrap.querySelectorAll('span')].some(
-      s => !tip.contains(s) && (s.textContent || '').trim() === label);
-    if (shown) { name = label; break; }
+  for (const s of t.querySelectorAll('span.notranslate')) {
+    const txt = (s.textContent || '').trim();
+    if (txt) { name = txt; break; }
+  }
+  if (!name) {
+    for (const tip of t.querySelectorAll('[role="tooltip"]')) {
+      const wrap = tip.parentElement;
+      const label = (tip.textContent || '').trim();
+      if (!wrap || !label || wrap.querySelector('button, [role="button"]')) continue;
+      const shown = [...wrap.querySelectorAll('span')].some(
+        s => !tip.contains(s) && (s.textContent || '').trim() === label);
+      if (shown) { name = label; break; }
+    }
   }
   return {name, speaking: !!t.querySelector(speakingSel), self: !!t.querySelector(selfSel)};
 })

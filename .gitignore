@@ -31,3 +31,6 @@ coverage.out
 
 # SPA build
 web/spa/node_modules/
+
+# local-only compose override
+docker-compose.local.yml

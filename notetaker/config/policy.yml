@@ -20,11 +20,11 @@ meetings:
     allow_words: ["allow", "yes record", "اجازه", "موافقم", "موافق", "سماح"]
     stop_words: ["stop recording", "no", "توقف", "ضبط نکن", "أوقف"]
     on_stop: keep_until_stop         # keep_until_stop (decided 2026-11-21) | discard
-    renotice_on_join: true
-  consent_message:
-    en: "Lab Notetaker would like to record and transcribe this meeting. Reply 'allow' to start. Type 'stop recording' or remove me at any time to stop."
-    fa: "دستیار یادداشت آزمایشگاه می‌خواهد این جلسه را ضبط و پیاده‌سازی کند. برای شروع «اجازه» بنویسید. هر زمان با نوشتن «توقف» یا حذف من، ضبط متوقف می‌شود."
-    ar: "يرغب مساعد الملاحظات في تسجيل هذا الاجتماع وتفريغه نصيًا. اكتب «موافق» للبدء. اكتب «أوقف» أو أزلني في أي وقت للإيقاف."
+    renotice_on_join: false
+  # In-meeting chat notices: disabled — the bot posts no message in the meeting.
+  consent_message: {}
+  recording_message: {}
+  stopped_message: {}
   record_video: false
   languages: [fa, en, ar]
   arabic:

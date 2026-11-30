@@ -163,6 +163,13 @@ class AsrPolicy(BaseModel):
         default_factory=lambda: ["patient", "clinical", "case review", "بیمار", "مریض", "مريض"]
     )
     no_retention: bool = True
+    # Don't spend transcription credits on silence. Before a chunk is sent to the
+    # ASR provider its peak level is measured; a chunk whose loudest moment stays
+    # below ``voice_floor_db`` dBFS holds no speech, so it is kept (empty) without
+    # an API call. A meeting whose every chunk is silent ends as ``no_speech``
+    # rather than failing downstream on an empty transcript.
+    skip_silent_chunks: bool = True
+    voice_floor_db: float = -45.0
 
 
 class SpeakerPolicy(BaseModel):
@@ -240,22 +247,29 @@ class MeetingsPolicy(BaseModel):
     )
     auto_join: Literal["invited_only", "all_internal_meetings", "manual"] = "invited_only"
     bot_display_name: str = "Lab Notetaker (recording)"
+    # Other meeting bots (Fireflies, Otter, …) are company, not people. When the
+    # only other participants are notetakers/AI agents whose name contains one of
+    # these, the bot treats itself as alone: it won't sit in, or record, a room
+    # that holds no real attendee. Matched case-insensitively as a substring.
+    notetaker_aliases: list[str] = Field(
+        default_factory=lambda: [
+            "notetaker", "note taker", "note-taker", "ai notetaker", "meeting notes",
+            "fireflies", "otter", "read ai", "readai", "fathom", "fellow", "tldv",
+            "tl;dv", "sembly", "avoma", "grain", "notta", "krisp", "circleback",
+            "spinach", "fireflies.ai", "ai assistant", "copilot", "ai companion",
+        ]
+    )
     consent: ConsentPolicy = Field(default_factory=ConsentPolicy)
     consent_message: dict[str, str] = Field(default_factory=dict)
     # Posted when recording starts (and to late joiners) and when it stops.
     recording_message: dict[str, str] = Field(
         default_factory=lambda: {
-            "en": "Lab Notetaker is recording and transcribing this meeting. "
-            "Type 'stop recording' or remove me to stop.",
-            "fa": "دستیار یادداشت آزمایشگاه این جلسه را ضبط می‌کند. برای توقف «توقف» بنویسید.",
-            "ar": "مساعد الملاحظات يسجّل هذا الاجتماع. اكتب «أوقف» للإيقاف.",
+            "en": "Lab Notetaker is recording this meeting.",
         }
     )
     stopped_message: dict[str, str] = Field(
         default_factory=lambda: {
-            "en": "Recording stopped. Lab Notetaker is leaving; notes cover the call up to now.",
-            "fa": "ضبط متوقف شد. یادداشت‌ها تا همین لحظه تهیه می‌شود.",
-            "ar": "تم إيقاف التسجيل. ستشمل الملاحظات الاجتماع حتى الآن.",
+            "en": "Recording stopped. Lab Notetaker is leaving.",
         }
     )
     record_video: bool = False

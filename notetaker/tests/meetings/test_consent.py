@@ -209,6 +209,20 @@ def test_alone_for_two_minutes_leaves_and_keeps(policy):
     assert m.handle(Tick(), 300 + 120) == [StopRecording(keep=True), Leave("alone in the meeting")]
 
 
+def test_only_other_notetaker_counts_as_alone(policy):
+    # A room whose only other occupant is another meeting bot (Fireflies) is not
+    # a room with a person: the alone timer runs just as if nobody were there.
+    m = recording_via_host(policy)
+    m.handle(Roster(others=("Fireflies.ai Notetaker Saina",)), 200)
+    assert m.handle(Tick(), 200 + 120) == [StopRecording(keep=True), Leave("alone in the meeting")]
+
+
+def test_a_real_person_with_a_notetaker_keeps_recording(policy):
+    m = recording_via_host(policy)
+    m.handle(Roster(others=("Fireflies.ai Notetaker", "Ali Ghasemi")), 200)
+    assert m.handle(Tick(), 200 + 600) == []  # Ali is present: never alone
+
+
 def test_hard_cap(policy):
     m = recording_via_host(policy)
     assert m.handle(Tick(), 30 + 4 * 3600) == [

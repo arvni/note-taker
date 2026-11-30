@@ -57,10 +57,16 @@ def test_adapter_routing():
             adapter_for(url)
 
 
-def test_notices_are_multilingual():
-    policy = MeetingsPolicy(consent_message={"fa": "ب", "en": "a", "ar": "ج"})
+def test_notices_order_languages_and_empty_is_blank():
+    # When set, a notice renders its languages in en, fa, ar order.
+    policy = MeetingsPolicy(
+        consent_message={"fa": "ب", "en": "a", "ar": "ج"},
+        recording_message={"en": "recording"},
+    )
     assert notice_text(policy, "consent_request") == "a\nب\nج"
-    assert "stop recording" in notice_text(policy, "recording")
+    assert notice_text(policy, "recording") == "recording"
+    # An empty notice (disabled in policy) renders to nothing: the bot posts no message.
+    assert notice_text(MeetingsPolicy(recording_message={}), "recording") == ""
 
 
 # ------------------------------------------------------------- with browser

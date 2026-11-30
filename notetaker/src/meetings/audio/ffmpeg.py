@@ -117,6 +117,29 @@ def detect_silences(
     return parse_silencedetect(proc.stderr, duration_ms)
 
 
+_MEAN_VOL = re.compile(r"mean_volume:\s*(-?[\d.]+)\s*dB")
+_MAX_VOL = re.compile(r"max_volume:\s*(-?[\d.]+)\s*dB")
+
+
+def measure_volume(path: Path) -> tuple[float, float]:
+    """``(mean_db, max_db)`` for a file, via ffmpeg ``volumedetect``.
+
+    Pure silence reads about ``-91 dB`` for both; speech peaks well above
+    ``-45 dB``. ``-inf`` (a fully empty stream) is reported as ``-120.0``.
+    """
+    proc = _run(
+        [
+            "ffmpeg", "-nostdin", "-hide_banner", "-i", str(path),
+            "-af", "volumedetect", "-f", "null", "-",
+        ]
+    )  # fmt: skip
+    mean = _MEAN_VOL.search(proc.stderr)
+    peak = _MAX_VOL.search(proc.stderr)
+    mean_db = float(mean.group(1)) if mean else -120.0
+    max_db = float(peak.group(1)) if peak else -120.0
+    return mean_db, max_db
+
+
 def cut(source: Path, start_ms: int, end_ms: int, out: Path) -> None:
     """Re-encode rather than stream-copy so cuts are sample-accurate."""
     _run(
