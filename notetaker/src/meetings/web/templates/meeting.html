@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% set review = mode == 'review' %}
+{% set root = '/meetings/' ~ meeting.uid if review else base %}
+{% set nl = notes.language if notes else 'en' %}
+{% set ndir = 'rtl' if nl in ('fa', 'ar') else 'ltr' %}
+{% block title %}{{ meeting.title }}{% endblock %}
+{% block head %}
+<style>
+  .seg { padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+  .seg.now { background: var(--hl); }
+  .seg .t { color: var(--muted); font-size: 12px; unicode-bidi: isolate; }
+  .seg .who { font-weight: 600; unicode-bidi: isolate; }
+  .seg.low .txt { color: var(--warn); }
+  .seg.gap { color: var(--muted); font-style: italic; cursor: default; }
+  .tools { display:flex; gap:8px; margin-bottom:8px; } .tools > * { flex: 1; }
+  .item { display:grid; grid-template-columns: 1fr auto; gap:6px; margin-bottom:6px; }
+  .action { display:grid; grid-template-columns: 2fr 1fr 1fr auto; gap:6px; margin-bottom:6px; }
+  .transcript { max-height: 70vh; overflow-y: auto; }
+  audio { width: 100%; }
+  ul.notes li { margin-bottom: 4px; }
+</style>
+{% endblock %}
+{% block body %}
+{% if review %}<p class="muted"><a href="/">← All meetings</a></p>{% endif %}
+<h1 dir="{{ direction(meeting.title) }}">{{ meeting.title }}</h1>
+<p class="muted">{{ (meeting.actual_start or meeting.created_at).strftime('%Y-%m-%d %H:%M UTC') }} · {{ clock(meeting.duration_ms or 0) }} · {{ meeting.platform }}{% if review %} · {{ meeting.status }}{% endif %}</p>
+{% if message %}<div class="msg" role="status">{{ message }}</div>{% endif %}
+
+<div class="grid">
+<section>
+  {% if has_audio %}<div class="card"><audio id="player" controls preload="metadata" src="{{ root }}/audio"></audio></div>{% endif %}
+  <div class="card">
+    <h2>Transcript</h2>
+    <div class="tools">
+      <input type="text" id="q" placeholder="Search" aria-label="Search transcript">
+      <select id="who" aria-label="Filter by speaker"><option value="">All speakers</option>
+        {% for s in speakers %}<option>{{ s }}</option>{% endfor %}</select>
+    </div>
+    <div class="transcript" id="transcript">
+    {% for s in bundle.segments %}
+      {% if s.is_gap %}
+      <div class="seg gap">[{{ clock(s.start_ms) }}–{{ clock(s.end_ms) }}] not transcribed</div>
+      {% else %}
+      <div class="seg{{ ' low' if s.low_confidence }}" id="s{{ s.id }}" data-start="{{ s.start_ms }}" data-end="{{ s.end_ms }}" data-who="{{ s.speaker }}" dir="{{ 'rtl' if s.rtl else 'ltr' }}" lang="{{ s.language or 'en' }}">
+        <span class="t">{{ clock(s.start_ms) }}</span> <span class="who">{{ s.speaker }}</span>{% if s.low_confidence %} <span class="muted" title="Low-confidence Arabic: check before relying on it">(?)</span>{% endif %}:
+        <span class="txt">{{ s.text }}</span>
+      </div>
+      {% endif %}
+    {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="card" dir="{{ ndir }}" lang="{{ nl }}">
+    <h2>Notes</h2>
+    {% if not notes %}<p class="muted">No notes yet.</p>
+    {% elif review %}
+    <form method="post" action="{{ root }}/notes">
+      <label class="muted">Overview</label>
+      <textarea name="overview" rows="4">{{ notes.content.overview }}</textarea>
+      {% for kind, label, items in [('decision', 'Decisions', notes.content.decisions or []), ('question', 'Open questions', notes.content.open_questions or [])] %}
+      <p class="muted">{{ label }}</p>
+      {% for d in items %}<div class="item">
+        <input type="text" name="{{ kind }}_{{ loop.index0 }}_text" value="{{ d.text }}">
+        <input type="hidden" name="{{ kind }}_{{ loop.index0 }}_ids" value="{{ d.segment_ids | join(',') }}">
+        <label class="muted"><input type="checkbox" name="{{ kind }}_{{ loop.index0 }}_delete" value="1"> remove</label>
+      </div>{% endfor %}
+      <div class="item"><input type="text" name="{{ kind }}_new_text" placeholder="Add…"></div>
+      {% endfor %}
+      <p class="muted">Action items (task · owner · due)</p>
+      {% for a in notes.content.action_items or [] %}<div class="action">
+        <input type="text" name="action_{{ loop.index0 }}_task" value="{{ a.task }}">
+        <select name="action_{{ loop.index0 }}_owner"><option value="">unassigned</option>
+          {% for s in speakers %}<option{{ ' selected' if s == a.owner }}>{{ s }}</option>{% endfor %}
+          {% if a.owner and a.owner not in speakers %}<option selected>{{ a.owner }}</option>{% endif %}</select>
+        <input type="text" name="action_{{ loop.index0 }}_due" value="{{ a.due }}">
+        <input type="hidden" name="action_{{ loop.index0 }}_ids" value="{{ a.segment_ids | join(',') }}">
+        <label class="muted"><input type="checkbox" name="action_{{ loop.index0 }}_delete" value="1"> remove</label>
+      </div>{% endfor %}
+      <div class="action"><input type="text" name="action_new_task" placeholder="Add…">
+        <select name="action_new_owner"><option value="">unassigned</option>{% for s in speakers %}<option>{{ s }}</option>{% endfor %}</select>
+        <input type="text" name="action_new_due" placeholder="due"></div>
+      <button type="submit">Save notes</button>
+      {% if not notes.content.grounding_checked %}<p class="muted">The automatic fact-check did not run for these notes.</p>{% endif %}
+    </form>
+    {% else %}
+    <p>{{ notes.content.overview }}</p>
+    {% for key, label in [('decisions', 'Decisions'), ('open_questions', 'Open questions')] %}{% if notes.content[key] %}
+      <h2>{{ label }}</h2><ul class="notes">{% for d in notes.content[key] %}<li>{{ d.text }}{% for i in d.segment_ids[:1] %} <a href="#s{{ i }}" class="muted">↗</a>{% endfor %}</li>{% endfor %}</ul>
+    {% endif %}{% endfor %}
+    {% if notes.content.action_items %}<h2>Action items</h2><ul class="notes">
+      {% for a in notes.content.action_items %}<li>{{ a.task }} — <b>{{ a.owner or 'unassigned' }}</b>{% if a.due %} · {{ a.due }}{% endif %}{% for i in a.segment_ids[:1] %} <a href="#s{{ i }}" class="muted">↗</a>{% endfor %}</li>{% endfor %}</ul>{% endif %}
+    {% endif %}
+  </div>
+
+  {% if review %}
+  <div class="card">
+    <h2>Speakers</h2>
+    {% for t in tracks %}
+    <form method="post" action="{{ root }}/speakers" class="item">
+      <input type="hidden" name="label" value="{{ t.label }}">
+      <input type="text" name="name" value="{{ t.display_name }}" aria-label="Name for {{ t.label }}">
+      <button type="submit">Rename</button>
+    </form>
+    {% set how = {'platform': 'named from the meeting app', 'overlap_link': 'matched across chunks', 'manual': 'renamed by hand', 'none': 'not identified'} %}
+    <p class="muted">{{ how.get(t.method, t.method) }}{% if t.confidence and t.method != 'manual' %} · {{ '%.0f' % (t.confidence * 100) }}% match{% endif %}</p>
+    {% else %}<p class="muted">No speakers yet.</p>{% endfor %}
+  </div>
+
+  <div class="card">
+    <h2>Send</h2>
+    <form method="post" action="{{ root }}/send">
+      {% for r in recipients %}
+      <label style="display:block"><input type="checkbox" name="to" value="{{ r.email }}" {{ 'checked' if r.internal else ('disabled' if not allow_external) }}> {{ r.email }}{% if not r.internal %} <span class="muted">(external{{ '' if allow_external else ', blocked by policy' }})</span>{% endif %}</label>
+      {% endfor %}
+      <label class="muted">More recipients</label>
+      <textarea name="extra" rows="2" placeholder="name@lab.example, …"></textarea>
+      {% if allow_external %}<label style="display:block"><input type="checkbox" name="approve_external" value="yes"> I approve sending to external recipients</label>{% endif %}
+      {% if not reviewer %}<label class="muted">Your email (approver)</label><input type="email" name="approved_by" required>{% else %}<p class="muted">Approver: {{ reviewer }}</p>{% endif %}
+      <p><button type="submit">Send notes</button></p>
+    </form>
+    {% if deliveries %}<table>{% for d in deliveries %}<tr><td>{{ d.recipient }}</td><td>{{ d.kind }} v{{ d.artifact_version }}</td><td>{{ d.status }}{% if d.error %} <span class="muted" title="{{ d.error }}">!</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if artifacts %}<div class="card"><h2>Files</h2>
+    {% for a in artifacts %}<a href="{{ root }}/files/{{ a.name }}">{{ a.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}
+    <p class="muted">Version {{ artifacts[0].version }}</p></div>{% endif %}
+  <p class="muted">{{ bundle.consent_line }}</p>
+</section>
+</div>
+
+<script>
+(() => {
+  const player = document.getElementById('player');
+  const segs = [...document.querySelectorAll('.seg[data-start]')];
+  const q = document.getElementById('q'), who = document.getElementById('who');
+  segs.forEach(el => el.addEventListener('click', () => {
+    if (player) { player.currentTime = el.dataset.start / 1000; player.play(); }
+  }));
+  if (player) player.addEventListener('timeupdate', () => {
+    const ms = player.currentTime * 1000;
+    let current = null;
+    segs.forEach(el => {
+      const on = ms >= +el.dataset.start && ms < +el.dataset.end;
+      el.classList.toggle('now', on);
+      if (on) current = el;
+    });
+    if (current && !player.paused) current.scrollIntoView({ block: 'nearest' });
+  });
+  const filter = () => {
+    const text = q.value.trim().toLowerCase(), name = who.value;
+    segs.forEach(el => {
+      const show = (!name || el.dataset.who === name) && (!text || el.textContent.toLowerCase().includes(text));
+      el.style.display = show ? '' : 'none';
+    });
+  };
+  q.addEventListener('input', filter); who.addEventListener('change', filter);
+})();
+</script>
+{% endblock %}

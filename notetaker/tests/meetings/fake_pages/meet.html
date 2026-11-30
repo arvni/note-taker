@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- A stand-in for the Meet web client: the DOM states the adapter relies on.
+     Driven from tests through window.fake.*  ?mode=lobby|auto|signed_out|broken -->
+<html><head><meta charset="utf-8"><title>Fake Meet</title></head>
+<body>
+<div id="prejoin">
+  <a id="signin" hidden>Sign in</a>
+  <input aria-label="Your name">
+  <div role="button" id="mic" aria-label="Turn off microphone (ctrl + d)" onclick="this.setAttribute('aria-label','Turn on microphone'); window.micOff=true">mic</div>
+  <div role="button" id="cam" aria-label="Turn off camera (ctrl + e)" onclick="this.setAttribute('aria-label','Turn on camera'); window.camOff=true">cam</div>
+  <button id="ask" hidden onclick="fake.state('lobby')">Ask to join</button>
+  <button id="join" hidden onclick="fake.state('call')">Join now</button>
+</div>
+<div id="lobby" hidden>Please wait until a meeting host brings you into the call
+  <div role="button" aria-label="Leave call" onclick="fake.state('ended'); window.left=true">leave</div></div>
+<div id="denied" hidden>Someone in the call denied your request to join</div>
+<div id="removed" hidden>You've been removed from the meeting</div>
+<div id="ended" hidden>The call has ended</div>
+<div id="call" hidden>
+  <div role="button" aria-label="Leave call" onclick="fake.state('ended'); window.left=true">leave</div>
+  <div role="button" aria-label="Chat with everyone" onclick="document.getElementById('chat').hidden=false">chat</div>
+  <button id="callmic" aria-label="Turn off microphone" onclick="this.setAttribute('aria-label','Turn on microphone'); window.callMicOff=true">mic</button>
+  <button id="callcam" aria-label="Turn off camera" onclick="this.setAttribute('aria-label','Turn on camera'); window.callCamOff=true">cam</button>
+  <div id="tiles"></div>
+  <div id="chat" role="region" hidden>
+    <div id="msgs"></div>
+    <textarea aria-label="Send a message to everyone"></textarea>
+    <button aria-label="Send a message" onclick="fake.sendOwn()">send</button>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || 'lobby';
+let n = 0;
+window.sentByBot = [];
+const fake = window.fake = {
+  state(s) {
+    for (const id of ['prejoin', 'lobby', 'denied', 'removed', 'ended', 'call'])
+      document.getElementById(id).hidden = id !== s;
+  },
+  admit() { fake.state('call'); }, deny() { fake.state('denied'); },
+  remove() { fake.state('removed'); }, end() { fake.state('ended'); },
+  // Tiles as real Meet renders them (2026-11-21): the name is shown in a span
+  // and repeated in a tooltip; a speaking indicator ([jsname=QgSmzd]) gets the
+  // class sxlEM while the person talks; only the bot's own tile has a
+  // "Backgrounds and effects" button (its tooltip must never read as a name).
+  join(name, self = false) {
+    const t = document.createElement('div');
+    t.setAttribute('data-participant-id', 'spaces/x/devices/' + (++n));
+    const own = self ? '<span data-is-tooltip-wrapper="true"><button aria-label="Backgrounds and effects"><i>visual_effects</i></button>'
+      + '<div role="tooltip" aria-hidden="true">Backgrounds and effects</div></span>' : '';
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    t.innerHTML = own + '<span data-is-tooltip-wrapper="true"><span><div><div><span>' + esc(name)
+      + '</span></div></div></span><div role="tooltip" aria-hidden="true">' + esc(name) + '</div></span>'
+      + '<i aria-hidden="true">devices</i><div jsname="QgSmzd" class="DYfzY cYKTje gjg47c"></div>';
+    t.dataset.name = name;
+    document.getElementById('tiles').appendChild(t);
+  },
+  leaveCall(name) { document.querySelector('[data-name="' + name + '"]')?.remove(); },
+  speaking(names) {
+    for (const t of document.querySelectorAll('[data-participant-id]')) {
+      t.querySelector('[jsname="QgSmzd"]').className =
+        names.includes(t.dataset.name) ? 'DYfzY cYKTje Oaajhc sxlEM' : 'DYfzY cYKTje gjg47c';
+    }
+  },
+  // Mirrors real Meet (2026-11-21): a message's id is on its text element AND on
+  // its pin button, whose icon font renders the word "keep"; a message the bot
+  // sends first shows as data-pending with a temporary id, then is replaced by
+  // the saved copy (no sender name on either).
+  // Chat groups as real Meet renders them: a header with the sender's name and
+  // the time (no name on the bot's own messages), then the message rows.
+  say(author, text, opts = {}) {
+    const g = document.createElement('div');
+    const head = document.createElement('div');
+    if (author) { const a = document.createElement('div'); a.textContent = author; head.appendChild(a); }
+    const time = document.createElement('div'); time.textContent = '11:13\u202fAM'; head.appendChild(time);
+    g.appendChild(head);
+    const id = opts.id || 'spaces/x/messages/' + (++n);
+    const m = document.createElement('div');
+    m.setAttribute('data-message-id', id);
+    if (opts.pending) m.setAttribute('data-pending', 'true');
+    const body = document.createElement('span');
+    body.textContent = text;
+    m.appendChild(body); g.appendChild(m);
+    if (!opts.pending) {
+      const pin = document.createElement('div');
+      pin.setAttribute('data-message-id', id);
+      pin.innerHTML = '<button aria-label="Pin message"><i aria-hidden="true">keep</i></button>';
+      g.appendChild(pin);
+    }
+    document.getElementById('msgs').appendChild(g);
+    return g;
+  },
+  tone(on) {  // call audio: a 440 Hz tone the browser plays to its audio output
+    if (on) {
+      fake.ctx = fake.ctx || new AudioContext();
+      fake.osc = fake.ctx.createOscillator();
+      fake.osc.frequency.value = 440;
+      fake.osc.connect(fake.ctx.destination);
+      fake.osc.start();
+    } else if (fake.osc) { fake.osc.stop(); fake.osc = null; }
+  },
+  // Remote audio like a real call's: each tone goes through its own WebRTC
+  // connection, so the page receives genuine remote audio tracks.
+  async webrtc(freqs = [440, 660]) {
+    const ctx = fake.rtcCtx = fake.rtcCtx || new AudioContext();
+    for (const f of freqs) {
+      const osc = ctx.createOscillator(); osc.frequency.value = f;
+      const dst = ctx.createMediaStreamDestination(); osc.connect(dst); osc.start();
+      const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+      a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate);
+      b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate);
+      b.ontrack = e => { const el = new Audio(); el.muted = true; el.srcObject = e.streams[0]; el.play().catch(() => {}); };
+      dst.stream.getTracks().forEach(tr => a.addTrack(tr, dst.stream));
+      await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+    }
+    await new Promise(r => setTimeout(r, 300));
+  },
+  sendOwn() {
+    const box = document.querySelector('textarea');
+    if (!box.value) return;
+    const text = box.value;
+    window.sentByBot.push(text);
+    const tmp = fake.say('', text, {pending: true, id: String(Date.now())});
+    setTimeout(() => { tmp.remove(); fake.say('', text); }, 300);
+    box.value = '';
+  },
+};
+// ?demo=1: a scripted call on the page's own timers (independent of the bot's loop)
+if (params.get('demo') === '1') {
+  setTimeout(() => { fake.admit(); fake.join('Sara'); }, 1000);
+  setTimeout(() => { fake.tone(true); fake.speaking(['Sara']); }, 3000);
+  setTimeout(() => { fake.tone(false); fake.speaking([]); }, 6000);
+  setTimeout(() => fake.end(), 8000);
+}
+if (mode === 'broken') { /* never shows a join button */ }
+else {
+  if (mode === 'signed_out') document.getElementById('signin').hidden = false;
+  document.getElementById(mode === 'auto' ? 'join' : 'ask').hidden = false;
+  fake.join('Lab Notetaker', true);  // the bot's own tile, under its Google account name
+}
+</script>
+</body></html>

@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -93,9 +94,31 @@ func (c *OAuthClient) postToken(ctx context.Context, form url.Values, out any) e
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("google oauth: status %d: %s", resp.StatusCode, truncate(body))
+		err := fmt.Errorf("google oauth: status %d: %s", resp.StatusCode, truncate(body))
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &e)
+		if isPermanentOAuthError(resp.StatusCode, e.Error) {
+			return fmt.Errorf("%w: %v", ErrAuthRevoked, err)
+		}
+		return err
 	}
 	return json.Unmarshal(body, out)
+}
+
+// ErrAuthRevoked means Google rejected the stored credential itself (the
+// refresh token was revoked/expired, or the OAuth client is invalid): the
+// calendar must be reconnected. Anything else (5xx, timeouts, network errors)
+// is transient and should simply be retried.
+var ErrAuthRevoked = errors.New("google oauth: credential rejected (reconnect required)")
+
+func isPermanentOAuthError(status int, code string) bool {
+	switch code {
+	case "invalid_grant", "invalid_client", "unauthorized_client":
+		return true
+	}
+	return status == http.StatusUnauthorized
 }
 
 // RefreshTokenSource is a TokenSource backed by a stored refresh token, caching

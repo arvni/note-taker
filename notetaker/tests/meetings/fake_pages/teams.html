@@ -1,0 +1,101 @@
+<!doctype html>
+<!-- A stand-in for the Teams web client (guest join): the DOM states the adapter
+     relies on. Same window.fake API as meet.html.
+     ?mode=lobby|auto|launcher|blocked -->
+<html><head><meta charset="utf-8"><title>Fake Teams</title></head>
+<body>
+<div id="launcher" hidden>How do you want to join your Teams meeting?
+  <button data-tid="joinOnWeb" onclick="fake.state('prejoin')">Continue on this browser</button></div>
+<div id="blocked" hidden>Sign in to join this meeting</div>
+<div id="prejoin" hidden>
+  <input data-tid="prejoin-display-name-input" placeholder="Type your name">
+  <div role="switch" data-tid="toggle-mute" aria-label="Microphone" aria-checked="true"
+       onclick="this.setAttribute('aria-checked','false'); window.micOff=true">mic</div>
+  <div role="switch" data-tid="toggle-video" aria-label="Camera" aria-checked="true"
+       onclick="this.setAttribute('aria-checked','false'); window.camOff=true">cam</div>
+  <button data-tid="prejoin-join-button" onclick="fake.joinClicked()">Join now</button>
+</div>
+<div id="lobby" hidden>Someone in the meeting should let you in soon</div>
+<div id="denied" hidden>Sorry, but you were denied access to the meeting.</div>
+<div id="removed" hidden>You've been removed from this meeting</div>
+<div id="ended" hidden>The meeting has ended</div>
+<div id="call" hidden>
+  <button id="hangup-button" aria-label="Leave" onclick="fake.state('ended'); window.left=true">Leave</button>
+  <button id="chat-button" aria-label="Chat" onclick="document.getElementById('chat').hidden=false">Chat</button>
+  <button id="microphone-button" aria-label="Unmute mic">mic</button>
+  <button id="video-button" aria-label="Turn camera on">cam</button>
+  <div id="tiles"></div>
+  <div id="chat" hidden>
+    <div id="msgs"></div>
+    <div data-tid="ckeditor" contenteditable="true" role="textbox" aria-label="Type a message"></div>
+    <button data-tid="newMessageCommands-send" aria-label="Send" onclick="fake.sendOwn()">send</button>
+  </div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') || 'lobby';
+let n = 0;
+window.sentByBot = [];
+window.openedUrl = location.href;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const fake = window.fake = {
+  state(s) {
+    for (const id of ['launcher', 'blocked', 'prejoin', 'lobby', 'denied', 'removed', 'ended', 'call'])
+      document.getElementById(id).hidden = id !== s;
+  },
+  joinClicked() { window.joinedAs = document.querySelector('[data-tid="prejoin-display-name-input"]').value;
+                  fake.state(mode === 'auto' ? 'call' : 'lobby'); },
+  admit() { fake.state('call'); }, deny() { fake.state('denied'); },
+  remove() { fake.state('removed'); }, end() { fake.state('ended'); },
+  // Tiles: name element inside, plus "(Guest)"-style tags; the speaking outline
+  // gets vdi-frame-occlusion while the person talks.
+  join(name, self = false) {
+    const t = document.createElement('div');
+    t.setAttribute('data-cid', 'calling-participant-stream');
+    t.setAttribute('aria-label', name + ', Muted, Video off');
+    t.innerHTML = '<span data-tid="participant-name">' + esc(name) + (self ? ' (Guest)' : '') + '</span>'
+      + '<div data-tid="voice-level-stream-outline" class="outline"></div>';
+    t.dataset.name = name;
+    document.getElementById('tiles').appendChild(t);
+  },
+  leaveCall(name) { document.querySelector('[data-name="' + name + '"]')?.remove(); },
+  speaking(names) {
+    for (const t of document.querySelectorAll('[data-cid="calling-participant-stream"]'))
+      t.querySelector('[data-tid="voice-level-stream-outline"]').className =
+        names.includes(t.dataset.name) ? 'outline vdi-frame-occlusion' : 'outline';
+  },
+  // Chat as Teams groups it: the author's name on the first message of a run.
+  say(author, text, opts = {}) {
+    const msgs = document.getElementById('msgs');
+    const last = msgs.lastElementChild;
+    let group = last && last.dataset.author === author ? last : null;
+    if (!group) {
+      group = document.createElement('div');
+      group.setAttribute('data-tid', 'chat-pane-item');
+      group.dataset.author = author;
+      msgs.appendChild(group);
+    }
+    const m = document.createElement('div');
+    m.setAttribute('data-tid', 'chat-pane-message');
+    m.setAttribute('data-mid', opts.id || String(1700000000000 + (++n)));
+    const head = !group.children.length && author
+      ? '<span data-tid="message-author-name">' + esc(author) + '</span>' : '';
+    m.innerHTML = head + '<div data-tid="message-body-content"><p>' + esc(text) + '</p></div>';
+    group.appendChild(m);
+    return m;
+  },
+  sendOwn() {
+    const box = document.querySelector('[data-tid="ckeditor"]');
+    const text = box.innerText.trim();
+    if (!text) return;
+    window.sentByBot.push(text);
+    fake.say('', text);  // own messages: no author name
+    box.innerHTML = '';
+  },
+};
+if (mode === 'launcher') fake.state('launcher');
+else if (mode === 'blocked') fake.state('blocked');
+else fake.state('prejoin');
+fake.join(params.get('self') || 'Lab Notetaker (recording)', true);
+</script>
+</body></html>

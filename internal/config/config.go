@@ -57,6 +57,14 @@ type Config struct {
 	FirefliesDownloadDir     string
 	FirefliesNotifyAttendees bool
 
+	// In-house notetaker (notetaker/, Python service). Empty URL = not used.
+	NotetakerURL       string
+	NotetakerToken     string
+	NotetakerInterval  time.Duration
+	NotetakerHorizon   time.Duration
+	NotetakerProviders []string
+	NotetakerNotify    bool // email the notes to attendees when a meeting is published
+
 	SessionKey string
 	SessionTTL time.Duration
 
@@ -152,6 +160,13 @@ func Load() (*Config, error) {
 		FirefliesDownloadDir:     env("FIREFLIES_DOWNLOAD_DIR", "/app/recordings"),
 		FirefliesNotifyAttendees: env("FIREFLIES_NOTIFY_ATTENDEES", "1") != "0",
 
+		NotetakerURL:       strings.TrimRight(env("NOTETAKER_URL", ""), "/"),
+		NotetakerToken:     env("NOTETAKER_TOKEN", ""),
+		NotetakerInterval:  dur("NOTETAKER_INTERVAL", time.Minute),
+		NotetakerHorizon:   dur("NOTETAKER_HORIZON", 24*time.Hour),
+		NotetakerProviders: splitCSV(env("NOTETAKER_PROVIDERS", "google_meet")),
+		NotetakerNotify:    env("NOTETAKER_NOTIFY_ATTENDEES", "1") != "0",
+
 		SessionKey: env("SESSION_KEY", ""),
 		SessionTTL: dur("SESSION_TTL", 30*time.Minute),
 
@@ -181,6 +196,10 @@ func Load() (*Config, error) {
 		ZohoDirectoryRefreshToken: env("ZOHO_DIRECTORY_REFRESH_TOKEN", ""),
 		ZohoDirectoryClientID:     env("ZOHO_DIRECTORY_CLIENT_ID", ""),
 		ZohoDirectoryClientSecret: env("ZOHO_DIRECTORY_CLIENT_SECRET", ""),
+	}
+
+	if c.NotetakerURL != "" && len(c.NotetakerToken) < 32 {
+		return nil, fmt.Errorf("config: NOTETAKER_TOKEN must be at least 32 characters when NOTETAKER_URL is set")
 	}
 
 	// Guard: never allow Zoho Mail scopes to slip in (spec §33).

@@ -210,3 +210,16 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--brand) 6%, transpar
 .popover-actions .btn { text-decoration: none; }
 
 .popover-desc { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; color: var(--text); max-height: 220px; overflow-y: auto; }
+
+/* Recordings: a meeting opened in place */
+.srcbadge { display: inline-block; font-size: 11px; padding: 0 7px; border-radius: 9px; margin-right: 6px; border: 1px solid var(--border); color: var(--muted); }
+.srcbadge.notetaker { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+tr.recdetail > td { background: color-mix(in srgb, var(--brand) 4%, transparent); }
+.recbox { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px 10px; }
+.recrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.recaudio { width: 100%; max-width: 640px; }
+.rectabs { display: flex; gap: 6px; }
+.rectab { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.rectab.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.rectext { white-space: pre-wrap; unicode-bidi: plaintext; font: 14px/1.6 system-ui, "Vazirmatn", "Noto Naskh Arabic", sans-serif; max-height: 480px; overflow: auto; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.recrow .chip { text-transform: none; }

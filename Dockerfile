@@ -21,7 +21,12 @@ RUN go build -ldflags="-s -w" -o /out/server ./cmd/server \
 
 # ---- runtime stage ----
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
+# The Recordings folder is shared with the notetaker container (another user):
+# both images create it the same way (group 10010, setgid, group-writable), so
+# the named volume gets these permissions whichever container mounts it first.
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app \
+ && addgroup -g 10010 recordings && addgroup app recordings \
+ && mkdir -p /app/recordings && chown app:recordings /app/recordings && chmod 2775 /app/recordings
 USER app
 WORKDIR /app
 COPY --from=build /out/server /app/server

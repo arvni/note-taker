@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"github.com/arvinizadi/fathom/internal/directory"
 	"github.com/arvinizadi/fathom/internal/fathom"
 	"github.com/arvinizadi/fathom/internal/google"
+	"github.com/arvinizadi/fathom/internal/notetaker"
 	"github.com/arvinizadi/fathom/internal/oauth"
 	"github.com/arvinizadi/fathom/internal/onboarding"
 	"github.com/arvinizadi/fathom/internal/redisx"
@@ -246,6 +248,40 @@ func main() {
 		log.Printf("worker: Fathom polling backup enabled (interval=%s)", cfg.FathomPollInterval)
 	}
 
+	// In-house notetaker: send it the upcoming synced meetings it can join, each
+	// cycle (the full list for the horizon, so removed meetings are cancelled
+	// there too). It joins only with the attendees' consent and publishes into
+	// the Recordings folder. Disabled unless NOTETAKER_URL is set.
+	if cfg.NotetakerURL != "" {
+		disp := &notetaker.Dispatcher{
+			Source: calRepo, Client: notetaker.NewClient(cfg.NotetakerURL, cfg.NotetakerToken),
+			Org: db.OrgID(cfg.AdminOrgID), Providers: cfg.NotetakerProviders, Horizon: cfg.NotetakerHorizon,
+		}
+		// Also record meetings added to the Fathom-watched destination calendar
+		// (not only those on employees' calendars). Uses the same per-org Google
+		// destination credential as the sync engine; nil when none is connected.
+		disp.DestSource = notetaker.CalendarDestSource{Resolve: func(ctx context.Context, org db.OrgID) (calendar.DestCalendar, error) {
+			if d, err := destStore.Get(ctx, org); err == nil {
+				if oc := googleOAuthFor(ctx, org); oc != nil {
+					return google.NewClient(cfg.GoogleCalendarBase, d.CalendarID, google.NewRefreshTokenSource(oc, d.RefreshToken)), nil
+				}
+			}
+			if cfg.GoogleCalendarID != "" && (cfg.GoogleCredentialsFile != "" || cfg.GoogleAccessToken != "") {
+				return google.NewClient(cfg.GoogleCalendarBase, cfg.GoogleCalendarID, envTS), nil
+			}
+			return nil, nil // no destination connected: employee calendars only
+		}}
+		go directory.RunPeriodic(ctx, cfg.NotetakerInterval, func(ctx context.Context) error {
+			res, err := disp.RunOnce(ctx)
+			if err == nil && res.Added+res.Updated+res.Cancelled > 0 {
+				log.Printf("notetaker: schedule added=%d updated=%d cancelled=%d skipped=%d",
+					res.Added, res.Updated, res.Cancelled, len(res.Skipped))
+			}
+			return err
+		})
+		log.Printf("worker: in-house notetaker scheduling enabled (providers=%v, every %s)", cfg.NotetakerProviders, cfg.NotetakerInterval)
+	}
+
 	// Calendar sync loop. The cadence is configurable in the app (Settings →
 	// sync interval), re-read each cycle so a change takes effect without a
 	// restart; falls back to DIRECTORY_SYNC_INTERVAL. Runs immediately, then
@@ -338,6 +374,11 @@ func pollFathomRecordings(ctx context.Context, appSettings *tokens.AppSettingsSt
 	return nil
 }
 
+// destTransientGrace is how long temporary failures to reach Google (5xx,
+// timeouts) may last before admins are alerted. Short blips are common and
+// resolve on the next run.
+const destTransientGrace = time.Hour
+
 // syncAllEmployees runs the sync engine for every authorized employee, isolating
 // per-employee failures so one bad account cannot stall the whole run (spec §42).
 // Before syncing an org it checks that the org's Fathom (Google) calendar is
@@ -372,14 +413,33 @@ func syncAllEmployees(ctx context.Context, empRepo *directory.Repo, calRepo *cal
 		}
 		account, err := destCheck(ctx, e.Org)
 		if err != nil {
+			// Either way this run can't write to the calendar, so skip the org;
+			// the next run (minutes later) retries.
 			destOK[e.Org] = false
 			rep.SkippedOrgs++
-			log.Printf("sync run: org=%d Fathom calendar disconnected: %v", e.Org, err)
-			if isNew, serr := synccontrol.SetDestError(ctx, rdb.Client, int64(e.Org), err.Error()); serr == nil && isNew {
-				notifier.DestinationDisconnected(ctx, e.Org, account, err.Error())
+			org := int64(e.Org)
+			if errors.Is(err, google.ErrAuthRevoked) {
+				// Google rejected the login itself: a real disconnect.
+				log.Printf("sync run: org=%d Fathom calendar disconnected: %v", e.Org, err)
+				if isNew, serr := synccontrol.SetDestError(ctx, rdb.Client, org, err.Error()); serr == nil && isNew {
+					notifier.DestinationDisconnected(ctx, e.Org, account, err.Error())
+				}
+				continue
+			}
+			// Temporary (Google 5xx, timeout, network): don't alarm anyone unless
+			// it keeps failing for destTransientGrace.
+			since, _ := synccontrol.MarkDestTransient(ctx, rdb.Client, org)
+			log.Printf("sync run: org=%d Fathom calendar temporarily unreachable (since %s): %v",
+				e.Org, since.Format(time.RFC3339), err)
+			if time.Since(since) >= destTransientGrace {
+				msg := fmt.Sprintf("Google has been unreachable for %s: %v", time.Since(since).Round(time.Minute), err)
+				if isNew, serr := synccontrol.SetDestError(ctx, rdb.Client, org, msg); serr == nil && isNew {
+					notifier.DestinationUnreachable(ctx, e.Org, since, err.Error())
+				}
 			}
 			continue
 		}
+		_ = synccontrol.ClearDestTransient(ctx, rdb.Client, int64(e.Org))
 		destOK[e.Org] = true
 		if wasFailing, _ := synccontrol.ClearDestError(ctx, rdb.Client, int64(e.Org)); wasFailing {
 			notifier.DestinationRestored(ctx, e.Org)

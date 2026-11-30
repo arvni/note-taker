@@ -49,7 +49,8 @@ type Event struct {
 	End         time.Time
 }
 
-type gTime struct {
+// GTime is a Google Calendar event time (RFC3339 dateTime; empty for all-day).
+type GTime struct {
 	DateTime string `json:"dateTime,omitempty"`
 }
 
@@ -58,15 +59,15 @@ type gEvent struct {
 	Summary     string `json:"summary,omitempty"`
 	Location    string `json:"location,omitempty"`
 	Description string `json:"description,omitempty"`
-	Start       gTime  `json:"start"`
-	End         gTime  `json:"end"`
+	Start       GTime  `json:"start"`
+	End         GTime  `json:"end"`
 }
 
 func toGEvent(e Event) gEvent {
 	return gEvent{
 		Summary: e.Summary, Location: e.Location, Description: e.Description,
-		Start: gTime{DateTime: e.Start.Format(time.RFC3339)},
-		End:   gTime{DateTime: e.End.Format(time.RFC3339)},
+		Start: GTime{DateTime: e.Start.Format(time.RFC3339)},
+		End:   GTime{DateTime: e.End.Format(time.RFC3339)},
 	}
 }
 
@@ -88,10 +89,26 @@ type ListedEvent struct {
 	Summary     string `json:"summary"`
 	Location    string `json:"location"`
 	Description string `json:"description"`
+	HangoutLink string `json:"hangoutLink"`
 	HTMLLink    string `json:"htmlLink"`
 	Status      string `json:"status"`
-	Start       gTime  `json:"start"`
-	End         gTime  `json:"end"`
+	Start       GTime  `json:"start"`
+	End         GTime  `json:"end"`
+}
+
+// StartTime parses the event's start (RFC3339 dateTime). ok is false for an
+// all-day event (date only) or an empty/unparseable value.
+func (e ListedEvent) StartTime() (t time.Time, ok bool) { return parseGTime(e.Start) }
+
+// EndTime parses the event's end; ok is false when absent or unparseable.
+func (e ListedEvent) EndTime() (t time.Time, ok bool) { return parseGTime(e.End) }
+
+func parseGTime(g GTime) (time.Time, bool) {
+	if g.DateTime == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, g.DateTime)
+	return t, err == nil
 }
 
 // ListEvents returns events in the destination calendar within [timeMin,timeMax]

@@ -205,16 +205,22 @@ type recMeeting struct {
 	Date          string    `json:"date"`
 	Duration      float64   `json:"duration"`
 	TranscriptURL string    `json:"transcript_url"`
+	Source        string    `json:"source"`   // "notetaker" or "fireflies"
+	Speakers      []string  `json:"speakers"` // notetaker: named people in the transcript
+	Platform      string    `json:"platform,omitempty"`
 	Files         []recFile `json:"files"`
 }
 
 // recMeta mirrors the fields we persist in a meeting folder's metadata.json.
 type recMeta struct {
-	ID            string  `json:"id"`
-	Title         string  `json:"title"`
-	DateString    string  `json:"dateString"`
-	Duration      float64 `json:"duration"`
-	TranscriptURL string  `json:"transcript_url"`
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	DateString    string   `json:"dateString"`
+	Duration      float64  `json:"duration"`
+	TranscriptURL string   `json:"transcript_url"`
+	Source        string   `json:"source"`
+	Speakers      []string `json:"speakers"`
+	Platform      string   `json:"platform"`
 }
 
 func readMeta(dir string) recMeta {
@@ -233,7 +239,8 @@ func (h *RecordingsHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	meetings := []recMeeting{}
 	for _, e := range entries {
-		if !e.IsDir() {
+		// Dot-folders are being written (the notetaker stages there, then renames).
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		dir := e.Name()
@@ -242,6 +249,10 @@ func (h *RecordingsHandler) list(w http.ResponseWriter, r *http.Request) {
 		meta := readMeta(full)
 		if meta.Title != "" || meta.ID != "" {
 			m.ID, m.Title, m.Date, m.Duration, m.TranscriptURL = meta.ID, meta.Title, meta.DateString, meta.Duration, meta.TranscriptURL
+		}
+		m.Source, m.Speakers, m.Platform = "fireflies", meta.Speakers, meta.Platform
+		if meta.Source == "notetaker" {
+			m.Source = "notetaker"
 		}
 		if files, err := os.ReadDir(full); err == nil {
 			for _, f := range files {

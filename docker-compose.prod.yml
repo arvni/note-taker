@@ -29,6 +29,9 @@ services:
     volumes:
       # Optional Google service-account key (if GOOGLE_CREDENTIALS_FILE is set).
       - ./secrets:/app/secrets:ro
+      # Recordings (Fireflies downloads + notetaker meetings). Persistent, and
+      # shared with the notetaker, which publishes finished meetings here.
+      - recordings:/app/recordings
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -51,6 +54,36 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+
+  # In-house notetaker (notetaker/): the worker sends it the upcoming synced
+  # meetings (NOTETAKER_URL/NOTETAKER_TOKEN in .env.prod); it joins them with
+  # headed Chromium under Xvfb — only with the attendees' consent — records,
+  # transcribes (ElevenLabs), writes notes (Claude) and publishes into the
+  # shared recordings volume. Internal only: no port published.
+  #
+  # Sign the bot's Google account in once (a person types the password):
+  #   docker compose -f docker-compose.prod.yml run --rm -p 127.0.0.1:5900:5900 \
+  #     -e MEETINGS_VNC=1 -e MEETINGS_VNC_PASSWORD=<pick one> notetaker bot-login
+  # and connect a VNC viewer to 127.0.0.1:5900 (over an SSH tunnel on a server).
+  notetaker:
+    build: { context: ./notetaker, dockerfile: docker/Dockerfile, target: bot }
+    restart: unless-stopped
+    command: ["serve", "--host", "0.0.0.0", "--port", "8001"]
+    env_file: [notetaker/.env.prod]
+    environment:
+      MEETINGS_BOT_POOL: "true"
+      MEETINGS_BOT_SLOTS: "3"               # >= bot.pool_size in notetaker/config/policy.yml
+      MEETINGS_RECORDINGS_DIR: /app/recordings
+      MEETINGS_FATHOM_URL: http://server:8080   # fathom emails the notes (one email path)
+    volumes:
+      - notetaker_data:/app/data            # its database, audio and exports
+      - bot_profiles:/app/profiles          # signed-in browser profile: as private as a password
+      - recordings:/app/recordings
+      - ./notetaker/config:/app/config:ro
+    expose: ["8001"]
+    shm_size: 2gb                           # Chromium needs far more than Docker's 64 MB
+    cpus: 2.5
+    mem_limit: 5g
 
   # One-shot schema migration (run via `run --rm migrate`, also a start dependency).
   migrate:
@@ -90,6 +123,9 @@ services:
 
 volumes:
   pgdata:
+  recordings:
+  notetaker_data:
+  bot_profiles:
   redisdata:
   caddy_data:
   caddy_config:

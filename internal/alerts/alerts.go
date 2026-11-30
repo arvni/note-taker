@@ -42,6 +42,17 @@ func (n *Notifier) DestinationDisconnected(ctx context.Context, org db.OrgID, ac
 			html.EscapeString(who), html.EscapeString(reason), n.baseURL, time.Now().UTC().Format("2006-01-02 15:04 UTC")))
 }
 
+// DestinationUnreachable tells admins Google has been failing temporarily
+// (server errors/timeouts) for a long time. The login itself is fine, so no
+// reconnect is needed; syncing resumes on its own once Google recovers.
+func (n *Notifier) DestinationUnreachable(ctx context.Context, org db.OrgID, since time.Time, reason string) {
+	n.send(ctx, org, "Fathom calendar sync delayed: Google unreachable",
+		fmt.Sprintf(`<p>Since %s the app has not been able to reach Google Calendar (Google returned errors or timed out). The calendar is still connected — <b>no reconnect is needed</b> — and syncing resumes automatically once Google responds again.</p>
+<p><b>Last error:</b> %s</p>
+<p>If this persists for several hours, check the server's internet connection or <a href="https://www.google.com/appsstatus">Google's status page</a>.</p>`,
+			since.UTC().Format("2006-01-02 15:04 UTC"), html.EscapeString(reason)))
+}
+
 // DestinationRestored tells admins the Fathom calendar works again.
 func (n *Notifier) DestinationRestored(ctx context.Context, org db.OrgID) {
 	n.send(ctx, org, "Resolved: Fathom calendar reconnected",

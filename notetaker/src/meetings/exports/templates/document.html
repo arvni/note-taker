@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="{{ language or 'en' }}">
+<head>
+<meta charset="utf-8">
+<title>{{ bundle.title }}</title>
+<style>
+  /* Isolation uses U+2068…U+2069 in the text: WeasyPrint ignores unicode-bidi. */
+  @page { size: A4; margin: 18mm 16mm 20mm;
+          @bottom-center { content: {{ bundle.consent_line | css_string }}; font-size: 7.5pt; color: #666; } }
+  body { font-family: "Noto Sans", "Vazirmatn", "Noto Naskh Arabic", sans-serif; font-size: 10pt; color: #1b1b1b; line-height: 1.55; }
+  [lang="fa"] { font-family: "Vazirmatn", "Noto Sans", sans-serif; }
+  [lang="ar"] { font-family: "Noto Naskh Arabic", "Noto Sans", sans-serif; }
+  h1 { font-size: 17pt; margin: 0 0 2mm; }
+  h2 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1px solid #ddd; padding-bottom: 1mm; }
+  .meta { color: #555; font-size: 9pt; margin-bottom: 4mm; }
+  .seg { margin: 0 0 1.6mm; }
+  .t { color: #888; font-size: 8.5pt; }
+  .who { font-weight: 700; }
+  .low { color: #a15c00; }
+  .gap { color: #888; font-style: italic; }
+  .cite { color: #888; font-size: 8.5pt; }
+  .tr { color: #555; font-style: italic; margin-inline-start: 6mm; }
+  ul { padding-inline-start: 5mm; margin: 0; }
+  li { margin-bottom: 1.2mm; }
+</style>
+</head>
+<body>
+<h1 dir="{{ direction(bundle.title) }}">{{ bundle.title }}</h1>
+<div class="meta">{{ started }} · {{ duration }} · {{ bundle.platform }}<br>{{ bundle.attendees | join(', ') }}</div>
+
+{% if kind == 'summary' and notes %}
+<section lang="{{ language }}" dir="{{ 'rtl' if language in ('fa', 'ar') else 'ltr' }}">
+  <h2>{{ t.overview }}</h2>
+  <p>{{ notes.overview }}</p>
+  {% if notes.decisions %}<h2>{{ t.decisions }}</h2><ul>
+    {% for d in notes.decisions %}<li>{{ d.text }} <span class="cite">{{ iso(cite(d.segment_ids)) }}</span></li>{% endfor %}
+  </ul>{% endif %}
+  {% if notes.action_items %}<h2>{{ t.actions }}</h2><ul>
+    {% for a in notes.action_items %}<li>{{ a.task }} — {{ t.owner }}: <b>{{ iso(a.owner or t.unassigned) }}</b>{% if a.due %} · {{ t.due }}: {{ a.due }}{% endif %} <span class="cite">{{ iso(cite(a.segment_ids)) }}</span></li>{% endfor %}
+  </ul>{% endif %}
+  {% if notes.open_questions %}<h2>{{ t.questions }}</h2><ul>
+    {% for q in notes.open_questions %}<li>{{ q.text }} <span class="cite">{{ iso(cite(q.segment_ids)) }}</span></li>{% endfor %}
+  </ul>{% endif %}
+  {% if notes.chapters %}<h2>{{ t.chapters }}</h2>
+    {% for c in notes.chapters %}<p><span class="t">{{ iso(chapter_time(c.start_segment_id)) }}</span> <b>{{ c.title }}</b><br>{{ c.summary }}</p>{% endfor %}
+  {% endif %}
+  {% if notes.talk_time %}<h2>{{ t.talk }}</h2><ul>
+    {% for r in notes.talk_time %}<li><span class="who">{{ iso(r.speaker) }}</span>: {{ r.percent }}%</li>{% endfor %}
+  </ul>{% endif %}
+</section>
+{% else %}
+<h2>{{ t.transcript }}</h2>
+{% for s in bundle.segments %}
+  {% if s.is_gap %}
+  <p class="seg gap">[{{ clock(s.start_ms) }}–{{ clock(s.end_ms) }} — not transcribed]</p>
+  {% else %}
+  <p class="seg{{ ' low' if s.low_confidence }}" lang="{{ s.language or 'en' }}" dir="{{ 'rtl' if s.rtl else 'ltr' }}">
+    <span class="t">{{ iso("[" ~ clock(s.start_ms) ~ "]") }}</span>
+    <span class="who" style="color: #{{ colour(s.speaker) }}">{{ iso(s.speaker ~ (' (?)' if s.low_confidence else '')) }}:</span>
+    {{ s.text }}
+  </p>
+  {% for lang, text in s.translations.items() %}<p class="seg tr" lang="{{ lang }}" dir="{{ direction(text) }}">↳ {{ text }}</p>{% endfor %}
+  {% endif %}
+{% endfor %}
+{% endif %}
+</body>
+</html>

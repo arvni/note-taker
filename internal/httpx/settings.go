@@ -70,6 +70,8 @@ func (h *SettingsHandler) getApp(w http.ResponseWriter, r *http.Request) {
 		out["terms_url"] = a.TermsURL
 		out["has_fathom_key"] = a.FathomAPIKey != ""
 		out["has_fireflies_key"] = a.FirefliesAPIKey != ""
+		out["has_elevenlabs_key"] = a.ElevenLabsAPIKey != ""
+		out["has_anthropic_key"] = a.AnthropicAPIKey != ""
 		out["google_oauth_client_id"] = a.GoogleOAuthClientID
 		out["has_google_secret"] = a.GoogleOAuthClientSecret != ""
 		out["sync_interval"] = a.SyncInterval
@@ -94,6 +96,8 @@ type appSettingsReq struct {
 	TermsURL       string `json:"terms_url"`
 	FathomKey      string `json:"fathom_api_key"`
 	FirefliesKey   string `json:"fireflies_api_key"`
+	ElevenLabsKey  string `json:"elevenlabs_api_key"`
+	AnthropicKey   string `json:"anthropic_api_key"`
 	GoogleClientID string `json:"google_oauth_client_id"`
 	GoogleSecret   string `json:"google_oauth_client_secret"`
 	SyncInterval   string `json:"sync_interval"`
@@ -123,6 +127,8 @@ func (h *SettingsHandler) putApp(w http.ResponseWriter, r *http.Request) {
 		SupportAddr: req.SupportAddr, PrivacyURL: req.PrivacyURL, TermsURL: req.TermsURL,
 		FathomAPIKey:            req.FathomKey,
 		FirefliesAPIKey:         req.FirefliesKey,
+		ElevenLabsAPIKey:        req.ElevenLabsKey,
+		AnthropicAPIKey:         req.AnthropicKey,
 		GoogleOAuthClientID:     req.GoogleClientID,
 		GoogleOAuthClientSecret: req.GoogleSecret,
 		SyncInterval:            req.SyncInterval,

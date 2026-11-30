@@ -32,6 +32,7 @@ export interface AppSettings {
   smtp_host: string; smtp_port: string; smtp_user: string; has_smtp_pass: boolean; email_from: string;
   company_name: string; app_name: string; support_addr: string; privacy_url: string; terms_url: string;
   has_fathom_key: boolean; has_fireflies_key: boolean;
+  has_elevenlabs_key?: boolean; has_anthropic_key?: boolean;
   google_oauth_client_id: string; has_google_secret: boolean; google_redirect_uri: string;
   sync_interval: string;
 }
@@ -47,7 +48,7 @@ export interface SyncStatus {
   interval_seconds?: number;
 }
 export interface RecFile { name: string; size: number }
-export interface RecMeeting { dir: string; id: string; title: string; date: string; duration: number; transcript_url: string; files: RecFile[] }
+export interface RecMeeting { dir: string; id: string; title: string; date: string; duration: number; transcript_url: string; source: "notetaker" | "fireflies"; speakers: string[] | null; platform?: string; files: RecFile[] }
 export interface ImportResult {
   parsed: number; created: number; updated: number; disabled: number;
   reactivated: number; conflicts: string[]; row_errors: string[];
@@ -79,6 +80,12 @@ export const api = {
   },
   detail(id: number): Promise<EmployeeDetail> { return req<EmployeeDetail>(`/api/v1/employees/${id}`); },
   recordings(): Promise<{ meetings: RecMeeting[] }> { return req("/api/v1/recordings"); },
+  async recordingText(dir: string, name: string): Promise<string> {
+    const res = await fetch(`/api/v1/recordings/${encodeURIComponent(dir)}/files/${encodeURIComponent(name)}`, { credentials: "include" });
+    if (res.status === 401) { window.location.href = "/login"; throw new Error("unauthorized"); }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
   sendRecording(dir: string, body: { emails?: string[]; attendees?: boolean }): Promise<{ sent: number; recipients: string[]; failed: string[] }> {
     return req(`/api/v1/recordings/${encodeURIComponent(dir)}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   },
