@@ -1,5 +1,12 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { api, type Employee, type Me, type Stats, type ImportResult, type EmployeeDetail, type DestEvent, type ZohoSettings, type AppSettings, type RecMeeting, type SyncStatus } from "./api";
+import { api, csrfToken, type Employee, type Me, type Stats, type ImportResult, type EmployeeDetail, type DestEvent, type ZohoSettings, type AppSettings, type RecMeeting, type SyncStatus } from "./api";
+
+// A joinable meeting link found in an event's location or description.
+const MEETING_RE = /https?:\/\/(?:[\w-]+\.)*(?:meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|zoom\.us)\/[^\s"'<>)]+/i;
+function meetingLinkOf(location: string, description: string): string | null {
+  const m = `${location} ${description}`.match(MEETING_RE);
+  return m ? m[0] : null;
+}
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   authorized: { label: "Connected", cls: "ok" },
@@ -511,9 +518,19 @@ function EventPopup({ ev, onClose }: { ev: CalEv; onClose: () => void }) {
         {ev.from.length > 0 && <div className="popover-row"><span className="popover-ico">👤</span><div className="src">{ev.from.map((m) => <span key={m} className="chip">{m}</span>)}</div></div>}
         {ev.description && <div className="popover-row"><span className="popover-ico">📝</span><div className="popover-desc">{ev.description}</div></div>}
         <div className="popover-actions">
-          {ev.link
-            ? <a className="btn primary" href={ev.link} target="_blank" rel="noreferrer">Open in Google Calendar ↗</a>
-            : <span className="muted">No Google Calendar link available</span>}
+          {(() => {
+            const ml = meetingLinkOf(ev.location, ev.description);
+            return ml ? (
+              <form method="post" action="/notetaker/meetings/join" style={{ margin: 0 }}>
+                <input type="hidden" name="url" defaultValue={ml} />
+                <input type="hidden" name="title" defaultValue={ev.title} />
+                <input type="hidden" name="csrf_token" defaultValue={csrfToken()} />
+                <button className="btn primary" type="submit" title="Send the notetaker into this meeting now">Join with notetaker</button>
+              </form>
+            ) : null;
+          })()}
+          <a className="btn" href="/notetaker/">Meeting pages ↗</a>
+          {ev.link && <a className="btn" href={ev.link} target="_blank" rel="noreferrer">Google Calendar ↗</a>}
         </div>
       </div>
     </div>

@@ -185,7 +185,7 @@ def _scheduled(msession, url=MEET):
 
 def test_index_shows_a_join_box(client):
     page = client.get("/").text
-    assert "Request the notetaker to join" in page and 'action="/meetings/join"' in page
+    assert "Send the notetaker into a meeting" in page and 'action="/meetings/join"' in page
 
 
 def test_request_to_join_schedules_an_adhoc_meeting(client, msession):

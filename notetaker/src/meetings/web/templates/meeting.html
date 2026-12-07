@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "base.html" import status_badge with context %}
 {% set review = mode == 'review' %}
 {% set root = prefix ~ '/meetings/' ~ meeting.uid if review else base %}
 {% set nl = notes.language if notes else 'en' %}
@@ -21,9 +22,8 @@
 </style>
 {% endblock %}
 {% block body %}
-{% if review %}<p class="muted"><a href="{{ prefix }}/">← All meetings</a></p>{% endif %}
-<h1 dir="{{ direction(meeting.title) }}">{{ meeting.title }}</h1>
-<p class="muted">{{ (meeting.actual_start or meeting.created_at).strftime('%Y-%m-%d %H:%M UTC') }} · {{ clock(meeting.duration_ms or 0) }} · {{ meeting.platform }}{% if review %} · {{ meeting.status }}{% endif %}</p>
+<h1 dir="{{ direction(meeting.title) }}" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">{{ meeting.title }}{% if review %} {{ status_badge(meeting.status) }}{% endif %}</h1>
+<p class="muted">{{ (meeting.actual_start or meeting.created_at).strftime('%Y-%m-%d %H:%M UTC') }} · {{ clock(meeting.duration_ms or 0) }} · <span style="text-transform:capitalize;">{{ meeting.platform }}</span></p>
 {% if review and meeting.url %}
 <form method="post" action="{{ root }}/rejoin" style="margin:0 0 12px;">
   <button type="submit" title="Send the notetaker into this meeting now">Request to join now</button>
@@ -132,7 +132,7 @@
   <div class="card">
     <h2>History</h2>
     <table>
-      <tr><td class="muted">Status</td><td>{{ meeting.status }}{% if meeting.status_detail %} — {{ meeting.status_detail }}{% endif %}</td></tr>
+      <tr><td class="muted">Status</td><td>{{ status_badge(meeting.status) }}{% if meeting.status_detail %} <span class="muted">{{ meeting.status_detail }}</span>{% endif %}</td></tr>
       {% if meeting.scheduled_start %}<tr><td class="muted">Scheduled</td><td>{{ meeting.scheduled_start.strftime('%Y-%m-%d %H:%M') }}{% if meeting.scheduled_end %}–{{ meeting.scheduled_end.strftime('%H:%M') }}{% endif %} UTC</td></tr>{% endif %}
       {% if meeting.actual_start %}<tr><td class="muted">Recorded</td><td>{{ meeting.actual_start.strftime('%Y-%m-%d %H:%M') }}{% if meeting.actual_end %}–{{ meeting.actual_end.strftime('%H:%M') }}{% endif %} UTC</td></tr>{% endif %}
       {% if meeting.consent_method %}<tr><td class="muted">Consent</td><td>{{ meeting.consent_method }}{% if meeting.consent_by %} by {{ meeting.consent_by }}{% endif %}</td></tr>{% endif %}

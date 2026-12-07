@@ -56,6 +56,10 @@ export interface ImportResult {
 
 let csrf = "";
 
+// The current CSRF token, for native <form> posts (e.g. to the notetaker proxy)
+// that leave the SPA rather than going through req().
+export const csrfToken = (): string => csrf;
+
 async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers = new Headers(opts.headers);
   if (opts.method && opts.method !== "GET") headers.set("X-CSRF-Token", csrf);
