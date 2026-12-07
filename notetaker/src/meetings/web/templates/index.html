@@ -1,34 +1,40 @@
 {% extends "base.html" %}
+{% from "base.html" import status_badge with context %}
 {% block body %}
 <h1>Meetings</h1>
-<p class="muted">Recorded with consent; review before notes go out.</p>
+<p class="lead">Recorded with consent. Review the notes before they go out.</p>
 {% if message %}<div class="msg" role="status">{{ message }}</div>{% endif %}
 
-<div class="card">
-  <h2>Request the notetaker to join a meeting</h2>
-  <form method="post" action="{{ prefix }}/meetings/join" class="tools" style="display:flex; gap:8px; align-items:flex-start;">
-    <input type="text" name="url" required placeholder="Paste a Google Meet, Teams, or Zoom link" aria-label="Meeting link" style="flex:3;">
-    <input type="text" name="title" placeholder="Title (optional)" aria-label="Meeting title" style="flex:2;">
-    <button type="submit" style="flex:0 0 auto;">Join now</button>
+<div class="card" style="background:var(--soft); border-color:color-mix(in srgb,var(--accent) 20%,transparent);">
+  <h2 style="color:var(--accent)">Send the notetaker into a meeting</h2>
+  <form method="post" action="{{ prefix }}/meetings/join" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <input type="url" name="url" required placeholder="Paste a Google Meet, Teams, or Zoom link" aria-label="Meeting link" style="flex:3 1 280px;">
+    <input type="text" name="title" placeholder="Title (optional)" aria-label="Meeting title" style="flex:2 1 160px;">
+    <button type="submit">Join now</button>
   </form>
-  <p class="muted">The bot joins within ~15 seconds and records only with consent.</p>
+  <p class="muted" style="margin:10px 0 0;">The bot joins within about 15 seconds and records only once someone lets it in or allows it.</p>
 </div>
 
-<div class="card">
+<div class="card" style="padding:4px 6px;">
 <table>
-  <tr><th>Title</th><th>When</th><th>Length</th><th>Status</th><th>Cost</th><th></th></tr>
+  <thead><tr><th>Meeting</th><th class="hide-sm">When</th><th class="hide-sm">Length</th><th>Status</th><th class="hide-sm">Cost</th><th></th></tr></thead>
+  <tbody>
   {% for m in meetings %}
   <tr>
-    <td dir="{{ direction(m.title) }}"><a href="{{ prefix }}/meetings/{{ m.uid }}">{{ m.title }}</a></td>
-    <td class="muted">{{ (m.actual_start or m.created_at).strftime('%Y-%m-%d %H:%M') }}</td>
-    <td class="muted">{{ clock(m.duration_ms or 0) }}</td>
-    <td>{{ m.status }}</td>
-    <td class="muted">${{ '%.2f' % (m.cost_usd or 0) }}</td>
-    <td>{% if m.url %}<form method="post" action="{{ prefix }}/meetings/{{ m.uid }}/rejoin"><button type="submit" title="Send the notetaker into this meeting now">Join</button></form>{% endif %}</td>
+    <td>
+      <a href="{{ prefix }}/meetings/{{ m.uid }}" dir="{{ direction(m.title) }}" style="font-weight:500; text-decoration:none;">{{ m.title }}</a>
+      <div class="muted hide-sm" style="text-transform:capitalize;">{{ m.platform }}</div>
+    </td>
+    <td class="muted hide-sm">{{ (m.actual_start or m.created_at).strftime('%b %d, %H:%M') }}</td>
+    <td class="muted hide-sm">{{ clock(m.duration_ms or 0) }}</td>
+    <td>{{ status_badge(m.status) }}</td>
+    <td class="muted hide-sm">{% if m.cost_usd %}${{ '%.2f' % m.cost_usd }}{% else %}—{% endif %}</td>
+    <td style="text-align:end;">{% if m.url %}<form method="post" action="{{ prefix }}/meetings/{{ m.uid }}/rejoin" style="margin:0;"><button type="submit" class="ghost sm" title="Send the notetaker into this meeting now">Join</button></form>{% endif %}</td>
   </tr>
   {% else %}
-  <tr><td colspan="6" class="muted">No meetings yet.</td></tr>
+  <tr><td colspan="6" class="muted" style="text-align:center; padding:28px;">No meetings yet. Paste a link above to record one.</td></tr>
   {% endfor %}
+  </tbody>
 </table>
 </div>
 {% endblock %}
