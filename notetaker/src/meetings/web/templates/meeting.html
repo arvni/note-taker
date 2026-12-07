@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set review = mode == 'review' %}
-{% set root = '/meetings/' ~ meeting.uid if review else base %}
+{% set root = prefix ~ '/meetings/' ~ meeting.uid if review else base %}
 {% set nl = notes.language if notes else 'en' %}
 {% set ndir = 'rtl' if nl in ('fa', 'ar') else 'ltr' %}
 {% block title %}{{ meeting.title }}{% endblock %}
@@ -21,9 +21,15 @@
 </style>
 {% endblock %}
 {% block body %}
-{% if review %}<p class="muted"><a href="/">← All meetings</a></p>{% endif %}
+{% if review %}<p class="muted"><a href="{{ prefix }}/">← All meetings</a></p>{% endif %}
 <h1 dir="{{ direction(meeting.title) }}">{{ meeting.title }}</h1>
 <p class="muted">{{ (meeting.actual_start or meeting.created_at).strftime('%Y-%m-%d %H:%M UTC') }} · {{ clock(meeting.duration_ms or 0) }} · {{ meeting.platform }}{% if review %} · {{ meeting.status }}{% endif %}</p>
+{% if review and meeting.url %}
+<form method="post" action="{{ root }}/rejoin" style="margin:0 0 12px;">
+  <button type="submit" title="Send the notetaker into this meeting now">Request to join now</button>
+  <span class="muted">Joins within ~15 s; records only with consent.</span>
+</form>
+{% endif %}
 {% if message %}<div class="msg" role="status">{{ message }}</div>{% endif %}
 
 <div class="grid">
@@ -121,6 +127,19 @@
       <p><button type="submit">Send notes</button></p>
     </form>
     {% if deliveries %}<table>{% for d in deliveries %}<tr><td>{{ d.recipient }}</td><td>{{ d.kind }} v{{ d.artifact_version }}</td><td>{{ d.status }}{% if d.error %} <span class="muted" title="{{ d.error }}">!</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>History</h2>
+    <table>
+      <tr><td class="muted">Status</td><td>{{ meeting.status }}{% if meeting.status_detail %} — {{ meeting.status_detail }}{% endif %}</td></tr>
+      {% if meeting.scheduled_start %}<tr><td class="muted">Scheduled</td><td>{{ meeting.scheduled_start.strftime('%Y-%m-%d %H:%M') }}{% if meeting.scheduled_end %}–{{ meeting.scheduled_end.strftime('%H:%M') }}{% endif %} UTC</td></tr>{% endif %}
+      {% if meeting.actual_start %}<tr><td class="muted">Recorded</td><td>{{ meeting.actual_start.strftime('%Y-%m-%d %H:%M') }}{% if meeting.actual_end %}–{{ meeting.actual_end.strftime('%H:%M') }}{% endif %} UTC</td></tr>{% endif %}
+      {% if meeting.consent_method %}<tr><td class="muted">Consent</td><td>{{ meeting.consent_method }}{% if meeting.consent_by %} by {{ meeting.consent_by }}{% endif %}</td></tr>{% endif %}
+      {% if meeting.stopped_by %}<tr><td class="muted">Stopped by</td><td>{{ meeting.stopped_by }}</td></tr>{% endif %}
+      {% if meeting.url %}<tr><td class="muted">Link</td><td dir="ltr"><a href="{{ meeting.url }}" rel="noreferrer noopener" target="_blank">{{ meeting.platform }} link</a></td></tr>{% endif %}
+      <tr><td class="muted">Created</td><td>{{ meeting.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</td></tr>
+    </table>
   </div>
   {% endif %}
 

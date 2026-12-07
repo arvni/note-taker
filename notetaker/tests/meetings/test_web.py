@@ -7,12 +7,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
-from meetings.models import Artifact, Delivery, Notes, SpeakerTrack
+from meetings.models import Artifact, Delivery, Meeting, Notes, SpeakerTrack
 from meetings.sharing import make_token
 from meetings.web.app import create_app, parse_notes_form
 from tests.meetings.conftest import SECRET
 
 SAME = {"origin": "http://testserver"}
+MEET = "https://meet.google.com/abc-defg-hij"
 
 
 @pytest.fixture
@@ -173,6 +174,89 @@ def test_files_and_audio(client, processed):
     assert client.get(f"/meetings/{processed.uid}/files/..%2Fsecret").status_code == 404
     partial = client.get(f"/meetings/{processed.uid}/audio", headers={"range": "bytes=0-3"})
     assert partial.status_code == 206 and partial.content == b"OggS"
+
+
+def _scheduled(msession, url=MEET):
+    msession.expire_all()
+    return msession.scalar(
+        select(Meeting).where(Meeting.url == url, Meeting.status == "scheduled")
+    )
+
+
+def test_index_shows_a_join_box(client):
+    page = client.get("/").text
+    assert "Request the notetaker to join" in page and 'action="/meetings/join"' in page
+
+
+def test_request_to_join_schedules_an_adhoc_meeting(client, msession):
+    response = client.post(
+        "/meetings/join",
+        data={"url": MEET, "title": "Ad-hoc sync"},
+        headers=SAME,
+        follow_redirects=False,
+    )
+    assert response.status_code == 303 and "/meetings/" in response.headers["location"]
+    meeting = _scheduled(msession)
+    # scheduled now, no external_key (so reconcile never cancels it), picked up by the pool
+    assert meeting is not None and meeting.platform == "google_meet"
+    assert meeting.title == "Ad-hoc sync" and meeting.external_key is None
+    assert meeting.scheduled_start is not None
+
+
+def test_request_to_join_rejects_a_non_meeting_link(client, msession):
+    response = client.post(
+        "/meetings/join", data={"url": "https://example.com/not-a-meeting"}, headers=SAME
+    )
+    assert "Not joined" in response.text
+    assert _scheduled(msession, "https://example.com/not-a-meeting") is None
+
+
+def test_rejoin_schedules_a_fresh_join_for_the_same_link(client, msession, processed):
+    processed.url = MEET
+    msession.commit()
+    response = client.post(
+        f"/meetings/{processed.uid}/rejoin", headers=SAME, follow_redirects=False
+    )
+    assert response.status_code == 303
+    msession.expire_all()
+    fresh = msession.scalar(
+        select(Meeting).where(
+            Meeting.url == MEET, Meeting.status == "scheduled", Meeting.id != processed.id
+        )
+    )
+    assert fresh is not None and fresh.uid != processed.uid  # a new row, history kept
+
+
+def test_rejoin_cross_site_is_refused(client, processed):
+    processed.url = MEET
+    assert (
+        client.post(
+            f"/meetings/{processed.uid}/rejoin", headers={"origin": "https://evil.example"}
+        ).status_code
+        == 403
+    )
+
+
+def test_internal_join_needs_the_token_and_schedules(mengine, mpolicy, msettings, mailer):
+    factory = sessionmaker(bind=mengine, expire_on_commit=False, future=True)
+    settings = msettings.model_copy(update={"internal_token": "t" * 40})
+    app = create_app(
+        settings=settings, policy=mpolicy, session_factory=factory, mailer_factory=lambda: mailer
+    )
+    client = TestClient(app)
+    assert client.post("/internal/join", json={"url": MEET}).status_code == 401  # no token
+    ok = client.post(
+        "/internal/join",
+        json={"url": MEET, "title": "From fathom"},
+        headers={"authorization": "Bearer " + "t" * 40},
+    )
+    assert ok.status_code == 200 and ok.json()["platform"] == "google_meet"
+    bad = client.post(
+        "/internal/join",
+        json={"url": "https://example.com/x"},
+        headers={"authorization": "Bearer " + "t" * 40},
+    )
+    assert bad.status_code == 400
 
 
 def test_share_page_is_read_only(client, processed):

@@ -62,6 +62,7 @@ export function App() {
           <button className={"navlink" + (view === "employees" ? " on" : "")} onClick={() => setView("employees")}>Employees</button>
           <button className={"navlink" + (view === "calendar" ? " on" : "")} onClick={() => setView("calendar")}>Fathom Calendar</button>
           <button className={"navlink" + (view === "recordings" ? " on" : "")} onClick={() => setView("recordings")}>Recordings</button>
+          <a className="navlink" href="/notetaker/">Meeting pages</a>
           <button className={"navlink" + (view === "settings" ? " on" : "")} onClick={() => setView("settings")}>Settings</button>
         </nav>
         <div className="who">{me?.email} · <span className="role">{me?.role}</span>
