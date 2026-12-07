@@ -211,18 +211,40 @@ def test_request_to_join_rejects_a_non_meeting_link(client, msession):
     assert _scheduled(msession, "https://example.com/not-a-meeting") is None
 
 
-def test_rejoin_schedules_a_fresh_join_for_the_same_link(client, msession, processed):
+def _count_active(msession, url=MEET):
+    msession.expire_all()
+    return len(
+        msession.scalars(
+            select(Meeting).where(Meeting.url == url, Meeting.status == "scheduled")
+        ).all()
+    )
+
+
+def test_repeated_join_clicks_do_not_pile_up_duplicates(client, msession):
+    # Two clicks on the same link must not create two scheduled rows (or two bots).
+    for _ in range(2):
+        client.post("/meetings/join", data={"url": MEET}, headers=SAME)
+    assert _count_active(msession) == 1
+
+
+def test_rejoin_an_active_meeting_reuses_it(client, msession, processed):
+    processed.url = MEET  # processed defaults to status "scheduled" (active)
+    msession.commit()
+    before = _count_active(msession)
+    client.post(f"/meetings/{processed.uid}/rejoin", headers=SAME, follow_redirects=False)
+    assert _count_active(msession) == before  # no duplicate added
+
+
+def test_rejoin_a_finished_meeting_schedules_a_fresh_one(client, msession, processed):
     processed.url = MEET
+    processed.status = "not_admitted"  # terminal → re-joining makes a new attempt
     msession.commit()
     response = client.post(
         f"/meetings/{processed.uid}/rejoin", headers=SAME, follow_redirects=False
     )
     assert response.status_code == 303
-    msession.expire_all()
     fresh = msession.scalar(
-        select(Meeting).where(
-            Meeting.url == MEET, Meeting.status == "scheduled", Meeting.id != processed.id
-        )
+        select(Meeting).where(Meeting.url == MEET, Meeting.status == "scheduled")
     )
     assert fresh is not None and fresh.uid != processed.uid  # a new row, history kept
 
