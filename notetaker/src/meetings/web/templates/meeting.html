@@ -24,7 +24,9 @@
 {% block body %}
 <h1 dir="{{ direction(meeting.title) }}" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">{{ meeting.title }}{% if review %} {{ status_badge(meeting.status) }}{% endif %}</h1>
 <p class="muted">{{ (meeting.actual_start or meeting.created_at).strftime('%Y-%m-%d %H:%M UTC') }} · {{ clock(meeting.duration_ms or 0) }} · <span style="text-transform:capitalize;">{{ meeting.platform }}</span></p>
-{% if review and meeting.url %}
+{% if review and meeting.status in ['scheduled','joining','waiting_in_lobby','awaiting_consent','recording'] %}
+<p class="muted" style="margin:0 0 12px;">A bot is on its way to this meeting (joins within ~15 s; records only with consent).</p>
+{% elif review and meeting.url %}
 <form method="post" action="{{ root }}/rejoin" style="margin:0 0 12px;">
   <button type="submit" title="Send the notetaker into this meeting now">Request to join now</button>
   <span class="muted">Joins within ~15 s; records only with consent.</span>

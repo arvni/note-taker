@@ -167,12 +167,17 @@ def create_app(
     ):
         same_origin(request)
         try:
-            meeting = create_adhoc(session, policy, url.strip(), title=title)
+            meeting, created = create_adhoc(session, policy, url.strip(), title=title)
         except ValueError as exc:
             return RedirectResponse(
                 f"{prefix}/?msg={quote(f'Not joined: {exc}')}", status_code=303
             )
-        return redirect(meeting.uid, "Requested to join; the bot joins within ~15 seconds.")
+        msg = (
+            "Requested to join; the bot joins within ~15 seconds."
+            if created
+            else "A bot is already joining this meeting — opening it."
+        )
+        return redirect(meeting.uid, msg)
 
     @app.post("/meetings/{uid}/rejoin")
     def rejoin_route(request: Request, uid: str, session: SessionDep):
@@ -181,10 +186,15 @@ def create_app(
         if not meeting.url:
             return redirect(uid, "Not joined: this meeting has no join link.")
         try:
-            fresh = create_adhoc(session, policy, meeting.url, title=meeting.title)
+            fresh, created = create_adhoc(session, policy, meeting.url, title=meeting.title)
         except ValueError as exc:
             return redirect(uid, f"Not joined: {exc}")
-        return redirect(fresh.uid, "Requested to join; the bot joins within ~15 seconds.")
+        msg = (
+            "Requested to join; the bot joins within ~15 seconds."
+            if created
+            else "A bot is already joining this meeting — opening it."
+        )
+        return redirect(fresh.uid, msg)
 
     # --- review ---------------------------------------------------------------
     @app.get("/meetings/{uid}", response_class=HTMLResponse)
@@ -351,6 +361,11 @@ class JoinRequest(BaseModel):
     organiser_email: str | None = None
 
 
+# A bot is pending or in the meeting for these statuses: a fresh join request
+# for the same link reuses the existing row instead of adding a duplicate.
+ADHOC_ACTIVE = ("scheduled", "joining", "waiting_in_lobby", "awaiting_consent", "recording")
+
+
 def create_adhoc(
     session: Session,
     policy: MeetingsPolicy,
@@ -359,14 +374,24 @@ def create_adhoc(
     title: str = "",
     organiser_email: str | None = None,
     now=None,
-) -> Meeting:
-    """Schedule an on-demand join. The meeting is ``scheduled`` to start now with
-    no ``external_key``, so the bot pool attends it within one tick (~15 s) and
-    the schedule reconcile never cancels it. Raises ``ValueError`` for a link no
-    adapter can join or a platform turned off in policy."""
+) -> tuple[Meeting, bool]:
+    """Schedule an on-demand join, returning ``(meeting, created)``. The meeting
+    is ``scheduled`` to start now with no ``external_key``, so the bot pool
+    attends it within one tick (~15 s) and the schedule reconcile never cancels
+    it. If a bot is already pending or in that meeting link, the existing row is
+    returned (``created=False``) so repeated clicks don't pile up duplicate rows
+    or bots. Raises ``ValueError`` for a link no adapter can join or a platform
+    turned off in policy."""
     adapter = adapter_for(url)  # ValueError if the link is not a joinable meeting
     if adapter.platform not in policy.platforms:
         raise ValueError(f"{adapter.platform} is turned off in policy")
+    existing = session.scalar(
+        select(Meeting)
+        .where(Meeting.url == url, Meeting.status.in_(ADHOC_ACTIVE))
+        .order_by(Meeting.created_at.desc())
+    )
+    if existing is not None:
+        return existing, False
     now = now or utcnow()
     meeting = Meeting(
         platform=adapter.platform,
@@ -380,7 +405,7 @@ def create_adhoc(
     meeting.sensitive = is_sensitive(meeting.title, policy.asr.sensitive_keywords)
     session.add(meeting)
     session.commit()
-    return meeting
+    return meeting, True
 
 
 def parse_notes_form(form) -> dict:
@@ -448,7 +473,7 @@ def internal_router(settings: Settings, policy: MeetingsPolicy):
     @router.post("/join", dependencies=[Depends(authorised)])
     def post_join(body: JoinRequest, session: SessionDep) -> dict:
         try:
-            meeting = create_adhoc(
+            meeting, created = create_adhoc(
                 session,
                 policy,
                 body.url.strip(),
@@ -457,7 +482,12 @@ def internal_router(settings: Settings, policy: MeetingsPolicy):
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"uid": meeting.uid, "platform": meeting.platform, "status": meeting.status}
+        return {
+            "uid": meeting.uid,
+            "platform": meeting.platform,
+            "status": meeting.status,
+            "created": created,
+        }
 
     @router.get("/schedule", dependencies=[Depends(authorised)])
     def get_schedule(session: SessionDep) -> dict:
