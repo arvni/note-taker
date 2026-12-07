@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     # Header the reverse proxy sets to the signed-in user's email (review/send audit).
     reviewer_header: str = "X-Forwarded-Email"
     base_url: str = "http://127.0.0.1:8001"
+    # Path the review UI is mounted under by fathom's reverse proxy (e.g.
+    # "/notetaker"). Empty when served at the root. Links in the pages use it,
+    # and fathom strips it before forwarding so the routes stay at the root.
+    ui_prefix: str = ""
     # fathom ↔ notetaker. fathom's worker sends the schedule with this bearer
     # token; empty disables the internal API. At least 32 characters.
     internal_token: str = ""

@@ -18,9 +18,12 @@ import hmac
 import re
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlsplit
+
+from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -30,6 +33,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from common.timeutil import utcnow
 from meetings import __version__
+from meetings.asr.providers import is_sensitive
+from meetings.bot.adapters import adapter_for
 from meetings.config import MeetingsPolicy, Settings, get_policy, get_settings
 from meetings.delivery.mailer import Mailer, MailerUnavailable, build_mailer
 from meetings.delivery.recipients import is_internal
@@ -98,8 +103,9 @@ def create_app(
     )
     app.state.session_factory = session_factory
     app.include_router(internal_router(settings, policy))
+    prefix = settings.ui_prefix.rstrip("/")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-    templates.env.globals.update(clock=clock, direction=direction)
+    templates.env.globals.update(clock=clock, direction=direction, prefix=prefix)
 
     def meeting_or_404(session: Session, uid: str) -> Meeting:
         if not _UID.match(uid):
@@ -135,7 +141,7 @@ def create_app(
         }
 
     def redirect(uid: str, message: str) -> RedirectResponse:
-        return RedirectResponse(f"/meetings/{uid}?msg={quote(message)}", status_code=303)
+        return RedirectResponse(f"{prefix}/meetings/{uid}?msg={quote(message)}", status_code=303)
 
     # --- health / list ------------------------------------------------------
     @app.get("/health")
@@ -143,11 +149,42 @@ def create_app(
         return {"ok": True, "version": __version__}
 
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request, session: SessionDep):
+    def index(request: Request, session: SessionDep, msg: str = ""):
         meetings = list(
             session.scalars(select(Meeting).order_by(Meeting.created_at.desc()).limit(200))
         )
-        return templates.TemplateResponse(request, "index.html", {"meetings": meetings})
+        return templates.TemplateResponse(
+            request, "index.html", {"meetings": meetings, "message": msg}
+        )
+
+    # --- request to join (on demand) -----------------------------------------
+    @app.post("/meetings/join")
+    def join_route(
+        request: Request,
+        session: SessionDep,
+        url: Annotated[str, Form()],
+        title: Annotated[str, Form()] = "",
+    ):
+        same_origin(request)
+        try:
+            meeting = create_adhoc(session, policy, url.strip(), title=title)
+        except ValueError as exc:
+            return RedirectResponse(
+                f"{prefix}/?msg={quote(f'Not joined: {exc}')}", status_code=303
+            )
+        return redirect(meeting.uid, "Requested to join; the bot joins within ~15 seconds.")
+
+    @app.post("/meetings/{uid}/rejoin")
+    def rejoin_route(request: Request, uid: str, session: SessionDep):
+        same_origin(request)
+        meeting = meeting_or_404(session, uid)
+        if not meeting.url:
+            return redirect(uid, "Not joined: this meeting has no join link.")
+        try:
+            fresh = create_adhoc(session, policy, meeting.url, title=meeting.title)
+        except ValueError as exc:
+            return redirect(uid, f"Not joined: {exc}")
+        return redirect(fresh.uid, "Requested to join; the bot joins within ~15 seconds.")
 
     # --- review ---------------------------------------------------------------
     @app.get("/meetings/{uid}", response_class=HTMLResponse)
@@ -308,6 +345,44 @@ def _file_response(session: Session, meeting: Meeting, name: str) -> FileRespons
     return FileResponse(artifact.path, filename=filename)
 
 
+class JoinRequest(BaseModel):
+    url: str
+    title: str = ""
+    organiser_email: str | None = None
+
+
+def create_adhoc(
+    session: Session,
+    policy: MeetingsPolicy,
+    url: str,
+    *,
+    title: str = "",
+    organiser_email: str | None = None,
+    now=None,
+) -> Meeting:
+    """Schedule an on-demand join. The meeting is ``scheduled`` to start now with
+    no ``external_key``, so the bot pool attends it within one tick (~15 s) and
+    the schedule reconcile never cancels it. Raises ``ValueError`` for a link no
+    adapter can join or a platform turned off in policy."""
+    adapter = adapter_for(url)  # ValueError if the link is not a joinable meeting
+    if adapter.platform not in policy.platforms:
+        raise ValueError(f"{adapter.platform} is turned off in policy")
+    now = now or utcnow()
+    meeting = Meeting(
+        platform=adapter.platform,
+        url=url,
+        title=title.strip() or "Meeting",
+        organiser_email=organiser_email,
+        status="scheduled",
+        scheduled_start=now,
+        scheduled_end=now + timedelta(minutes=policy.bot.assumed_length_minutes),
+    )
+    meeting.sensitive = is_sensitive(meeting.title, policy.asr.sensitive_keywords)
+    session.add(meeting)
+    session.commit()
+    return meeting
+
+
 def parse_notes_form(form) -> dict:
     """``decision_3_text``, ``action_new_owner`` … → the dict :func:`edit_notes` takes."""
     rows: dict[tuple[str, str], dict] = {}
@@ -369,6 +444,20 @@ def internal_router(settings: Settings, policy: MeetingsPolicy):
             "unchanged": report.unchanged,
             "skipped": report.skipped,
         }
+
+    @router.post("/join", dependencies=[Depends(authorised)])
+    def post_join(body: JoinRequest, session: SessionDep) -> dict:
+        try:
+            meeting = create_adhoc(
+                session,
+                policy,
+                body.url.strip(),
+                title=body.title,
+                organiser_email=body.organiser_email,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"uid": meeting.uid, "platform": meeting.platform, "status": meeting.status}
 
     @router.get("/schedule", dependencies=[Depends(authorised)])
     def get_schedule(session: SessionDep) -> dict:

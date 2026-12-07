@@ -415,6 +415,10 @@ func serve(cfg *config.Config) {
 		}).
 		Register(mux)
 	httpx.NewSettingsHandler(zohoSettings, appSettings, auth, zohoRedirect, googleRedirect).Register(mux)
+	// In-house notetaker review UI (list, per-meeting transcript/notes/files/
+	// audio/history, and "request to join"), proxied behind the login at
+	// /notetaker/. nil (not registered) when NOTETAKER_URL is unset.
+	httpx.NewNotetakerUIHandler(cfg.NotetakerURL, "X-Forwarded-Email", auth).Register(mux)
 	if spaFS, err := web.SPA(); err == nil {
 		httpx.NewSPAHandler(spaFS).Register(mux)
 	} else {
