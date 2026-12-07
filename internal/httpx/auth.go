@@ -79,6 +79,28 @@ func (a *AuthMiddleware) RequirePerm(perm rbac.Permission, next http.HandlerFunc
 	})
 }
 
+// RequirePermNoCSRF authenticates the session and checks a permission, but does
+// NOT enforce fathom's CSRF token. It exists only for the reverse-proxied
+// notetaker UI: those pages are rendered by the notetaker and cannot carry
+// fathom's token, and the notetaker enforces its own origin-based CSRF check
+// (same_origin) on every state-changing form, so cross-site posts are still
+// refused. Do not use it for fathom's own handlers.
+func (a *AuthMiddleware) RequirePermNoCSRF(perm rbac.Permission, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, csrf, err := a.sessions.Verify(r)
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if p == nil || !p.Can(perm) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		r = r.WithContext(withPrincipal(r.Context(), p, csrf))
+		next(w, r)
+	}
+}
+
 func safeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }

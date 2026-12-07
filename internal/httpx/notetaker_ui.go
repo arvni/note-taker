@@ -73,7 +73,9 @@ func (h *NotetakerUIHandler) Register(mux *http.ServeMux) {
 	}
 	serve := func(w http.ResponseWriter, r *http.Request) { h.proxy.ServeHTTP(w, r) }
 	mux.HandleFunc("GET "+notetakerUIPrefix+"/{rest...}", h.auth.RequirePerm(rbac.ViewOrgStatus, serve))
-	mux.HandleFunc("POST "+notetakerUIPrefix+"/{rest...}", h.auth.RequirePerm(rbac.ManagePolicies, serve))
+	// POST uses RequirePermNoCSRF: the notetaker's own forms cannot carry
+	// fathom's CSRF token, and the notetaker enforces origin-based CSRF itself.
+	mux.HandleFunc("POST "+notetakerUIPrefix+"/{rest...}", h.auth.RequirePermNoCSRF(rbac.ManagePolicies, serve))
 	mux.HandleFunc("GET "+notetakerUIPrefix, h.auth.RequirePerm(rbac.ViewOrgStatus, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, notetakerUIPrefix+"/", http.StatusMovedPermanently)
 	}))
