@@ -27,6 +27,7 @@ from meetings import __version__
 from meetings.bot.adapters.base import BotSignedOut, MeetingAdapter
 from meetings.bot.capture import AudioCapture
 from meetings.bot.consent import (
+    END_STATES,
     Admitted,
     Chat,
     ConsentMachine,
@@ -106,9 +107,11 @@ async def run_bot(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     streams: StreamRecorder | None = None,
+    max_minutes: float | None = None,
+    on_state: Callable[[str], None] | None = None,
 ) -> BotResult:
     out_dir.mkdir(parents=True, exist_ok=True)
-    machine = ConsentMachine(policy, started_at=clock())
+    machine = ConsentMachine(policy, started_at=clock(), max_minutes=max_minutes)
     timeline = TimelineRecorder()
     result = BotResult(url=url, platform=adapter.platform, outcome="failed", reason="")
     t0: float | None = None  # monotonic time audio started
@@ -144,6 +147,25 @@ async def run_bot(
     known: set[str] = set()  # roster names already seen
     recording = False
     errors = 0
+    last_state = machine.state
+
+    def note_state() -> None:
+        """Report a consent-machine state change so the caller can persist it.
+
+        Without this the stored status is only written when the bot leaves, so a
+        meeting shows "joining" for its whole life and then jumps to its end
+        state. End states are left to the caller's store step; this reports the
+        live ones (waiting_in_lobby, awaiting_consent, recording).
+        """
+        nonlocal last_state
+        if machine.state == last_state:
+            return
+        last_state = machine.state
+        if on_state is not None and machine.state not in END_STATES:
+            try:
+                on_state(str(machine.state))
+            except Exception:  # a status write must never take the bot down
+                logger.warning("could not persist live status %s", machine.state, exc_info=True)
 
     def rel_ms() -> int:
         return int((clock() - t0) * 1000) if t0 is not None else 0
@@ -195,6 +217,7 @@ async def run_bot(
             leaving = await act(machine.handle(Denied(), clock()))
         else:
             leaving = await act(machine.handle(Admitted(automatically=True), clock()))
+        note_state()
 
         while not leaving:
             await sleep(sample_ms / 1000)
@@ -251,7 +274,9 @@ async def run_bot(
             for event in events:
                 if await act(machine.handle(event, now)):
                     leaving = True
+                    note_state()
                     break
+                note_state()
 
         result.outcome, result.reason = str(machine.state), machine.stop_reason or ""
     except Exception as exc:

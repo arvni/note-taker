@@ -169,6 +169,10 @@ def is_stop(text: str, words: list[str]) -> bool:
 class ConsentMachine:
     policy: MeetingsPolicy
     started_at: float  # monotonic seconds
+    # Hard cap on recording length for this meeting (minutes); None falls back
+    # to policy.limits.max_meeting_minutes. The caller sets it from the meeting's
+    # scheduled length plus overrun_grace so a standing room is left in good time.
+    max_minutes: float | None = None
     state: State = State.JOINING
     consent_method: str | None = None  # admitted | chat_allow
     consent_by: str | None = None
@@ -303,9 +307,10 @@ class ConsentMachine:
                 and now - self._alone_since >= limits.alone_timeout_minutes * 60
             ):
                 return self._end(State.CAPTURED, "alone in the meeting", recording=True)
+            cap = limits.max_meeting_minutes if self.max_minutes is None else self.max_minutes
             if (
                 now - (now if self._recording_since is None else self._recording_since)
-                >= limits.max_meeting_minutes * 60
+                >= cap * 60
             ):
                 return self._end(State.CAPTURED, "maximum length reached", recording=True)
         return []
