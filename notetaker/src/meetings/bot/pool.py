@@ -33,6 +33,11 @@ from meetings.models import Meeting
 from meetings.publish import retry_notifications
 from meetings.schedule import due, expire
 
+# Non-terminal statuses a bot writes while it is in a call (consent.State). A
+# bot process that vanishes (restart or crash) leaves one of these behind with
+# no process to finish it, so recover()/_reap() reset them.
+IN_PROGRESS = ("joining", "waiting_in_lobby", "awaiting_consent", "recording")
+
 logger = logging.getLogger(__name__)
 
 # Chromium's per-process lock files and caches: never copied between slots.
@@ -95,7 +100,7 @@ class BotPool:
     def recover(self) -> int:
         """Meetings left mid-call by a restart: their bot process is gone."""
         with self.session_factory() as session:
-            stuck = list(session.scalars(select(Meeting).where(Meeting.status == "joining")))
+            stuck = list(session.scalars(select(Meeting).where(Meeting.status.in_(IN_PROGRESS))))
             for meeting in stuck:
                 meeting.status = "failed"
                 meeting.status_detail = "the notetaker restarted during this meeting"
@@ -150,7 +155,7 @@ class BotPool:
             del self.running[slot]
             with self.session_factory() as session:
                 meeting = session.scalar(select(Meeting).where(Meeting.uid == entry.uid))
-                if meeting is not None and meeting.status == "joining":
+                if meeting is not None and meeting.status in IN_PROGRESS:
                     meeting.status = "failed"
                     meeting.status_detail = f"the bot stopped unexpectedly (exit code {code})"
                     session.commit()

@@ -30,7 +30,8 @@
     <td>{{ status_badge(m.status) }}</td>
     <td class="muted hide-sm">{% if m.cost_usd %}${{ '%.2f' % m.cost_usd }}{% else %}—{% endif %}</td>
     <td style="text-align:end;">
-      {%- if m.status in ['scheduled','joining','waiting_in_lobby','awaiting_consent','recording'] %}<span class="muted">joining…</span>
+      {%- if m.status == 'recording' %}<span class="muted">recording…</span>
+      {%- elif m.status in ['scheduled','joining','waiting_in_lobby','awaiting_consent'] %}<span class="muted">joining…</span>
       {%- elif m.url %}<form method="post" action="{{ prefix }}/meetings/{{ m.uid }}/rejoin" style="margin:0;"><button type="submit" class="ghost sm" title="Send the notetaker into this meeting now">Join</button></form>{% endif %}</td>
   </tr>
   {% else %}

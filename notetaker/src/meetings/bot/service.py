@@ -20,6 +20,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from common.timeutil import utcnow
 from meetings.asr.providers import is_sensitive
 from meetings.bot.adapters import adapter_for
 from meetings.bot.capture import AudioCapture, PulseCapture
@@ -158,10 +159,38 @@ async def attend(
     capture = capture or PulseCapture(f"{settings.pulse_sink}.monitor")
     out_dir: Path = media.meeting_dir(meeting.uid) / "bot"
 
+    # Leave a standing room in good time: cap recording at the meeting's own
+    # length (from the calendar, else assumed_length) plus the overrun grace,
+    # never beyond the hard max_meeting_minutes.
+    expected_minutes = policy.bot.assumed_length_minutes
+    if meeting.scheduled_start is not None and meeting.scheduled_end is not None:
+        delta = (meeting.scheduled_end - meeting.scheduled_start).total_seconds() / 60
+        if delta > 0:
+            expected_minutes = delta
+    max_minutes = min(
+        policy.limits.max_meeting_minutes,
+        expected_minutes + policy.limits.overrun_grace_minutes,
+    )
+
+    def mark(status: str) -> None:
+        """Persist a live status change from the bot (web UI shows it at once)."""
+        meeting.status = status
+        if status == "recording" and meeting.actual_start is None:
+            meeting.actual_start = utcnow()
+        session.commit()
+
     async with launch() as page:
         streams = StreamRecorder(out_dir) if policy.bot.record_streams else None
         result = await run_bot(
-            page, adapter, capture, policy, url=meeting.url, out_dir=out_dir, streams=streams
+            page,
+            adapter,
+            capture,
+            policy,
+            url=meeting.url,
+            out_dir=out_dir,
+            streams=streams,
+            max_minutes=max_minutes,
+            on_state=mark,
         )
     if store_result(session, meeting, result, media=media, policy=policy):
         if process is not None:

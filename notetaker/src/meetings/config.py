@@ -221,6 +221,11 @@ class LimitsPolicy(BaseModel):
     max_meeting_minutes: float = 240
     lobby_timeout_minutes: float = 10
     alone_timeout_minutes: float = 2
+    # Beyond the meeting's own length (from the calendar, or assumed_length when
+    # there is none) the bot keeps recording this much longer before it leaves,
+    # so a standing room nobody closes does not hold it for max_meeting_minutes.
+    # The effective cap is min(max_meeting_minutes, length + this).
+    overrun_grace_minutes: float = 30
 
 
 class BudgetPolicy(BaseModel):

@@ -231,6 +231,19 @@ def test_hard_cap(policy):
     ]
 
 
+def test_per_meeting_cap_overrides_the_hard_cap(policy):
+    # A standing room nobody closes is left after the meeting's own length plus
+    # the overrun grace (passed as max_minutes), well before the 4-hour cap.
+    m = ConsentMachine(policy, started_at=0.0, max_minutes=90)
+    m.handle(InLobby(), 1)
+    m.handle(Admitted(automatically=False), 30)  # recording since 30
+    assert m.handle(Tick(), 30 + 90 * 60 - 1) == []
+    assert m.handle(Tick(), 30 + 90 * 60) == [
+        StopRecording(keep=True),
+        Leave("maximum length reached"),
+    ]
+
+
 def test_renotice_on_join_while_recording(policy):
     m = recording_via_host(policy)
     assert m.handle(Roster(("Sara", "Ali"), joined=("Ali",)), 60) == [PostNotice("recording")]

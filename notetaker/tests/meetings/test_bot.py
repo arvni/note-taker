@@ -310,6 +310,30 @@ def test_page_breaking_mid_recording_keeps_what_was_consented(tmp_path):
     assert result.outcome == "captured" and result.audio_path is not None
 
 
+def test_on_state_reports_live_transitions(tmp_path):
+    # The caller learns the live state as it changes, so the stored status is not
+    # stuck at "joining" for the whole call. End states are left to the store step.
+    seen: list[str] = []
+
+    async def scenario(page):
+        script = Script(page, [(2, "fake.admit(); fake.join('Sara')"), (6, "fake.end()")])
+        return await run_bot(
+            page,
+            MeetAdapter(),
+            FakeCapture(script.clock),
+            fast_policy(),
+            url=f"{FAKE}?mode=lobby",
+            out_dir=tmp_path / "bot",
+            clock=script.clock,
+            sleep=script.sleep,
+            on_state=seen.append,
+        )
+
+    result = browser_run(scenario)
+    assert result.outcome == "captured"
+    assert seen == ["waiting_in_lobby", "recording"]
+
+
 # ------------------------------------------------- store + pipeline (service)
 from contextlib import asynccontextmanager  # noqa: E402
 
@@ -391,6 +415,52 @@ def test_outcome_notice_to_organiser(msession, mpolicy, msettings, tmp_path):
     assert result.outcome == "not_admitted" and m.status == "not_admitted"
     assert [x["Subject"] for x in mailer.sent] == ["Notetaker: no notes for Ops"]
     assert msession.scalar(select(Delivery)).kind == "outcome"
+
+
+def test_attend_persists_live_status_and_caps_by_schedule(msession, mpolicy, msettings):
+    # Fix A: the bot's live status is written to the meeting as it happens, so the
+    # UI shows "recording" during the call, not "joining" until the end.
+    # Fix B: recording is capped at the scheduled length + overrun grace.
+    import datetime as _dt
+
+    import meetings.bot.service as service
+
+    m = create_meeting(msession, "https://meet.google.com/abc-defg-hij", mpolicy, title="Ops")
+    m.scheduled_start = _dt.datetime(2026, 1, 1, 10, 0)
+    m.scheduled_end = _dt.datetime(2026, 1, 1, 10, 30)  # a 30-minute meeting
+    msession.commit()
+    mpolicy.limits.overrun_grace_minutes = 20
+
+    captured: dict = {}
+
+    async def fake_run_bot(page, adapter, capture, policy, *, on_state, max_minutes, **kw):
+        captured["max_minutes"] = max_minutes
+        on_state("waiting_in_lobby")
+        on_state("recording")  # the caller should persist this and set actual_start
+        captured["status_during_call"] = m.status
+        captured["actual_start_set"] = m.actual_start is not None
+        return BotResult(url=m.url, platform="google_meet", outcome="not_admitted", reason="")
+
+    @asynccontextmanager
+    async def launch():
+        yield object()  # the page is never touched by the fake
+
+    real_run = service.run_bot
+    service.run_bot = fake_run_bot
+    try:
+        asyncio.run(
+            attend(
+                msession, m, settings=msettings, policy=mpolicy,
+                launch=launch, capture=FakeCapture(lambda: 0.0),
+                mailer_factory=lambda: FakeMailer(),
+            )
+        )
+    finally:
+        service.run_bot = real_run
+
+    assert captured["max_minutes"] == 30 + 20  # scheduled length + grace, under the 240 cap
+    assert captured["status_during_call"] == "recording"  # written live, mid-call
+    assert captured["actual_start_set"] is True
 
 
 @pytest.mark.skipif(not _ffmpeg.available(), reason="ffmpeg not installed")
